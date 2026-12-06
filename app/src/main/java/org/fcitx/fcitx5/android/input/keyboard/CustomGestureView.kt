@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * SPDX-FileCopyrightText: Copyright 2021-2023 Fcitx5 for Android Contributors
+ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
  */
 package org.fcitx.fcitx5.android.input.keyboard
 
@@ -37,6 +37,11 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
         val totalY: Int
     )
 
+    interface PressStateListener {
+        fun onPressDown(view: CustomGestureView)
+        fun onPressCancel(view: CustomGestureView)
+    }
+
     fun interface OnGestureListener {
         fun onGesture(view: View, event: Event): Boolean
 
@@ -53,9 +58,13 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
     private var touchMovedOutside = false
 
     @Volatile
+    private var longPressFired = false
+    @Volatile
     private var longPressTriggered = false
     var longPressEnabled = false
     private var longPressJob: Job? = null
+
+    private var pressCommitted = false
 
     @Volatile
     var longPressFeedbackEnabled = true
@@ -86,6 +95,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
     var onDoubleTapListener: ((View) -> Unit)? = null
     var onRepeatListener: ((View) -> Unit)? = null
     var onGestureListener: OnGestureListener? = null
+    var pressStateListener: PressStateListener? = null
 
     var soundEffect: InputFeedbacks.SoundEffect = InputFeedbacks.SoundEffect.Standard
 
@@ -113,6 +123,8 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
 
     private fun resetState() {
         touchMovedOutside = false
+        pressCommitted = false
+        longPressFired = false
         if (longPressEnabled) {
             longPressTriggered = false
             longPressJob?.cancel()
@@ -136,7 +148,50 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
         // double tap state should be preserved on touch up
     }
 
+    private fun triggerClickAction(fromRollover: Boolean = false) {
+        if (doubleTapEnabled) {
+            val now = System.currentTimeMillis()
+            if (maybeDoubleTap && now - lastClickTime <= longPressDelay) {
+                maybeDoubleTap = false
+                onDoubleTapListener?.invoke(this)
+            } else {
+                maybeDoubleTap = !fromRollover
+                performClick()
+            }
+            lastClickTime = now
+        } else {
+            performClick()
+        }
+    }
+
+    /**
+     * Immediately commits this view's pending press action (e.g. when another key is
+     * pressed before this key is released) and suppresses further gesture/click callbacks
+     * until the current touch sequence finishes.
+     */
+    fun commitPendingPress(): Boolean {
+        if (!isPressed || pressCommitted || touchMovedOutside ||
+            longPressFired || longPressTriggered || repeatStarted ||
+            swipeRepeatTriggered || gestureConsumed
+        ) {
+            return false
+        }
+        pressCommitted = true
+        isPressed = false
+        if (longPressEnabled) {
+            longPressJob?.cancel()
+            longPressJob = null
+        }
+        if (repeatEnabled) {
+            repeatJob?.cancel()
+            repeatJob = null
+        }
+        triggerClickAction(fromRollover = true)
+        return true
+    }
+
     fun cancelGestures() {
+        pressStateListener?.onPressCancel(this)
         isPressed = false
         resetState()
         // reset double tap state on cancel
@@ -153,6 +208,8 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!isEnabled) return false
+                resetState()
+                pressStateListener?.onPressDown(this)
                 drawableHotspotChanged(x, y)
                 isPressed = true
                 InputFeedbacks.hapticFeedback(this)
@@ -162,6 +219,9 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                     longPressJob?.cancel()
                     longPressJob = lifecycleScope.launch {
                         delay(longPressDelay.toLong())
+                        if (pressCommitted) return@launch
+                        longPressFired = true
+                        pressStateListener?.onPressCancel(this@CustomGestureView)
                         if (longPressFeedbackEnabled) {
                             InputFeedbacks.hapticFeedback(this@CustomGestureView, true)
                         }
@@ -172,7 +232,9 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                     repeatJob?.cancel()
                     repeatJob = lifecycleScope.launch {
                         delay(longPressDelay.toLong())
+                        if (pressCommitted) return@launch
                         repeatStarted = true
+                        pressStateListener?.onPressCancel(this@CustomGestureView)
                         var lastTriggerTime: Long
                         while (isActive && isEnabled) {
                             lastTriggerTime = SystemClock.uptimeMillis()
@@ -190,6 +252,11 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
             MotionEvent.ACTION_UP -> {
                 isPressed = false
                 InputFeedbacks.hapticFeedback(this, longPress = true, keyUp = true)
+                if (pressCommitted) {
+                    resetState()
+                    return true
+                }
+                pressStateListener?.onPressCancel(this)
                 dispatchGestureEvent(GestureType.Up, event.x, event.y)
                 val shouldPerformClick = !(touchMovedOutside ||
                         longPressTriggered ||
@@ -198,27 +265,17 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                         gestureConsumed)
                 resetState()
                 if (shouldPerformClick) {
-                    if (doubleTapEnabled) {
-                        val now = System.currentTimeMillis()
-                        if (maybeDoubleTap && now - lastClickTime <= longPressDelay) {
-                            maybeDoubleTap = false
-                            onDoubleTapListener?.invoke(this)
-                        } else {
-                            maybeDoubleTap = true
-                            performClick()
-                        }
-                        lastClickTime = now
-                    } else {
-                        performClick()
-                    }
+                    triggerClickAction()
                 }
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!isEnabled) return false
+                if (pressCommitted) return true
                 drawableHotspotChanged(x, y)
                 if (!touchMovedOutside && !pointInView(x, y)) {
                     touchMovedOutside = true
+                    pressStateListener?.onPressCancel(this)
                     if (longPressEnabled) {
                         longPressJob?.cancel()
                         longPressJob = null
@@ -240,7 +297,9 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
-                dispatchGestureEvent(GestureType.Up, event.x, event.y)
+                if (!pressCommitted) {
+                    dispatchGestureEvent(GestureType.Up, event.x, event.y)
+                }
                 cancelGestures()
                 return true
             }
@@ -259,6 +318,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
         val consumed = onGestureListener?.onGesture(this, event) ?: return
         if (consumed && !gestureConsumed) {
             gestureConsumed = true
+            pressStateListener?.onPressCancel(this)
         }
     }
 
@@ -280,6 +340,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
         if (count != 0) {
             if (swipeRepeatEnabled && !swipeRepeatTriggered) {
                 swipeRepeatTriggered = true
+                pressStateListener?.onPressCancel(this)
             }
             if (longPressEnabled && !longPressTriggered) {
                 longPressJob?.cancel()
