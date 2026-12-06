@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * SPDX-FileCopyrightText: Copyright 2021-2025 Fcitx5 for Android Contributors
+ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
  */
 package org.fcitx.fcitx5.android.input.keyboard
 
@@ -77,6 +77,12 @@ abstract class BaseKeyboard(
 
     private val keyRows: List<ConstraintLayout>
 
+    private val pressOrderTracker = KeyPressOrderTracker<KeyView> { keyView ->
+        if (keyView.commitPendingPress()) {
+            onPopupAction(PopupAction.DismissAction(keyView.id))
+        }
+    }
+
     init {
         isMotionEventSplittingEnabled = true
         keyRows = keyLayout.map { row ->
@@ -150,6 +156,16 @@ abstract class BaseKeyboard(
                 is BackspaceKey -> InputFeedbacks.SoundEffect.Delete
                 is ReturnKey -> InputFeedbacks.SoundEffect.Return
                 else -> InputFeedbacks.SoundEffect.Standard
+            }
+            val hasPressBehavior = def.behaviors.any { it is KeyDef.Behavior.Press }
+            pressStateListener = object : CustomGestureView.PressStateListener {
+                override fun onPressDown(view: CustomGestureView) {
+                    pressOrderTracker.onKeyDown(view as KeyView, hasPressBehavior)
+                }
+
+                override fun onPressCancel(view: CustomGestureView) {
+                    pressOrderTracker.onKeyCancelled(view as KeyView)
+                }
             }
             if (def is SpaceKey) {
                 spaceKeys.add(this)
@@ -225,6 +241,12 @@ abstract class BaseKeyboard(
                         val oldOnGestureListener = onGestureListener ?: OnGestureListener.Empty
                         onGestureListener = OnGestureListener { view, event ->
                             when (event.type) {
+                                GestureType.Move -> {
+                                    if (!event.consumed && swipeSymbolDirection.checkY(event.totalY)) {
+                                        pressOrderTracker.onKeyCancelled(view as KeyView)
+                                    }
+                                    false
+                                }
                                 GestureType.Up -> {
                                     if (!event.consumed && swipeSymbolDirection.checkY(event.totalY)) {
                                         onAction(it.action)
@@ -501,6 +523,11 @@ abstract class BaseKeyboard(
     }
 
     open fun onDetach() {
+        pressOrderTracker.pendingKey?.let { keyView ->
+            keyView.cancelGestures()
+            onPopupAction(PopupAction.DismissAction(keyView.id))
+        }
+        pressOrderTracker.reset()
         releaseAllTouchTargets()
     }
 
