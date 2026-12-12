@@ -112,7 +112,6 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     private var isInlineSuggestionPresent: Boolean = false
     private var isCapabilityFlagsPassword: Boolean = false
     private var isKeyboardLayoutNumber: Boolean = false
-    private var isToolbarManuallyToggled: Boolean = false
 
     private enum class NumberRowState { Auto, ForceShow, ForceHide }
 
@@ -186,7 +185,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
              * isToolbarManuallyToggled |  true |   Empty | Toolbar
              *                          | false | Toolbar |   Empty
              */
-            expandToolbarByDefault == isToolbarManuallyToggled -> IdleUi.State.Empty
+            expandToolbarByDefault == service.isToolbarManuallyToggled -> IdleUi.State.Empty
             else -> IdleUi.State.Toolbar
         }
         if (newState == idleUi.currentState) return
@@ -266,15 +265,15 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             menuButton.setOnClickListener {
                 when (idleUi.currentState) {
                     IdleUi.State.Empty -> {
-                        isToolbarManuallyToggled = !expandToolbarByDefault
+                        service.isToolbarManuallyToggled = !expandToolbarByDefault
                         evalIdleUiState(fromUser = true)
                     }
                     IdleUi.State.Toolbar -> {
-                        isToolbarManuallyToggled = expandToolbarByDefault
+                        service.isToolbarManuallyToggled = expandToolbarByDefault
                         evalIdleUiState(fromUser = true)
                     }
                     else -> {
-                        isToolbarManuallyToggled = !expandToolbarByDefault
+                        service.isToolbarManuallyToggled = !expandToolbarByDefault
                         idleUi.updateState(IdleUi.State.Toolbar, fromUser = true)
                     }
                 }
@@ -562,7 +561,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             if (supported) {
                 setOnClickListener { onClick() }
                 if (active) {
-                    setIcon(R.drawable.ic_baseline_keyboard_24)
+                    setIcon(R.drawable.ic_baseline_dock_keyboard_24)
                     contentDescription = context.getString(R.string.dock_keyboard)
                 } else {
                     setIcon(R.drawable.ic_baseline_floating_keyboard_24)
