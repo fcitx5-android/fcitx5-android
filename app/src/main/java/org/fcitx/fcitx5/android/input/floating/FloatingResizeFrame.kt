@@ -7,7 +7,6 @@ package org.fcitx.fcitx5.android.input.floating
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
@@ -16,43 +15,74 @@ import android.graphics.Region
 import android.view.MotionEvent
 import android.view.View
 import org.fcitx.fcitx5.android.R
-import org.fcitx.fcitx5.android.data.theme.Theme
 import splitties.dimensions.dp
 import kotlin.math.abs
 
 /**
  * Draws the resize brackets around the floating keyboard card.
  *
- * The brackets are drawn just outside the four corners of the card. Touching near one of the
- * corners starts a corner resize; touches anywhere else are ignored (and therefore keep passing
- * through to the host app, since this view returns `false` from [onTouchEvent]).
+ * The brackets are white, semi-transparent, and are invisible while the keyboard is idle: they
+ * fade in as soon as a drag or resize gesture starts and fade out again when it ends. Each
+ * bracket is a rounded elbow that follows the rounded corner of the card, with short arms
+ * ending in round caps.
+ *
+ * Touching near one of the corners starts a corner resize; touches anywhere else are ignored
+ * (and therefore keep passing through to the host app, since this view returns `false` from
+ * [onTouchEvent]).
  */
 @SuppressLint("ViewConstructor")
 internal class FloatingResizeFrame(
     context: Context,
-    theme: Theme,
     private val cardRadius: Int,
     private val onGestureStart: (Corner, Float, Float) -> Unit,
     private val onGestureMove: (Corner, Float, Float) -> Unit,
     private val onGestureEnd: () -> Unit
 ) : View(context) {
 
+    companion object {
+        private const val SHOW_DURATION_MS = 120L
+        private const val HIDE_DURATION_MS = 220L
+
+        /** Time the brackets stay visible after a gesture ends, so the result is visible. */
+        private const val HIDE_DELAY_MS = 260L
+    }
+
     private val gap = dp(4)
-    private val arm = dp(14)
-    private val strokeWidth = dp(2.5f)
-    private val touchRadius = dp(30)
+    private val arm = dp(16)
+    private val strokeWidth = dp(3)
+    private val touchRadius = dp(44)
+
+    /** How far the corner hotspot may reach into the card, next to the corner. */
+    private val innerGrab = dp(14)
 
     private val path = Path()
     private val arcRect = RectF()
 
-    private val bracketColor = theme.accentKeyBackgroundColor
-    private val activeColor = theme.altKeyTextColor
-
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = this@FloatingResizeFrame.strokeWidth
+        strokeWidth = this@FloatingResizeFrame.strokeWidth.toFloat()
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
+    }
+
+    /**
+     * Two very light strokes under the white line, so it stays visible on light content
+     * without looking outlined.
+     */
+    private val shadowWidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = (this@FloatingResizeFrame.strokeWidth + dp(3)).toFloat()
+        color = SHADOW_WIDE_COLOR
+    }
+
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = (this@FloatingResizeFrame.strokeWidth + dp(2)).toFloat()
+        color = SHADOW_COLOR
     }
 
     /** The floating keyboard rect, in this view's coordinates. */
@@ -70,6 +100,27 @@ internal class FloatingResizeFrame(
         isClickable = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         contentDescription = context.getString(R.string.resize_floating_keyboard)
+        // Hidden by default; shown while the user drags or resizes.
+        alpha = 0f
+    }
+
+    /** Fade the brackets in; called when a drag or resize gesture starts. */
+    fun show() {
+        animate().cancel()
+        animate()
+            .alpha(1f)
+            .setDuration(SHOW_DURATION_MS)
+            .start()
+    }
+
+    /** Fade the brackets out, optionally after [delayMs] so the new position can be seen. */
+    fun hide(delayMs: Long = HIDE_DELAY_MS) {
+        animate().cancel()
+        animate()
+            .alpha(0f)
+            .setDuration(HIDE_DURATION_MS)
+            .setStartDelay(delayMs)
+            .start()
     }
 
     private fun corners(rect: Rect): Array<Pair<Corner, IntArray>> = arrayOf(
@@ -81,63 +132,68 @@ internal class FloatingResizeFrame(
 
     override fun onDraw(canvas: Canvas) {
         val rect = target ?: return
+        val radius = cardRadius.toFloat() + gap
         for ((corner, point) in corners(rect)) {
             val x = point[0].toFloat()
             val y = point[1].toFloat()
-            paint.color = if (corner == activeCorner) {
-                activeColor
-            } else {
-                ColorUtils.withAlpha(bracketColor, 0x8A)
-            }
-            // Rounded brackets that follow the rounded corners of the card, drawn just
-            // outside it: an arc around the card corner with two arms along its edges.
-            val r = cardRadius
-            path.reset()
-            when (corner) {
-                Corner.TopLeft -> {
-                    val cx = x + r
-                    val cy = y + r
-                    arcRect.set(cx - r - gap, cy - r - gap, cx + r + gap, cy + r + gap)
-                    path.moveTo(x - gap, y + r + arm)
-                    path.lineTo(x - gap, y + r)
-                    path.arcTo(arcRect, 180f, 90f, false)
-                    path.lineTo(x + r + arm, y - gap)
-                }
-                Corner.TopRight -> {
-                    val cx = x - r
-                    val cy = y + r
-                    arcRect.set(cx - r - gap, cy - r - gap, cx + r + gap, cy + r + gap)
-                    path.moveTo(x - r - arm, y - gap)
-                    path.lineTo(x - r, y - gap)
-                    path.arcTo(arcRect, 270f, 90f, false)
-                    path.lineTo(x + gap, y + r + arm)
-                }
-                Corner.BottomLeft -> {
-                    val cx = x + r
-                    val cy = y - r
-                    arcRect.set(cx - r - gap, cy - r - gap, cx + r + gap, cy + r + gap)
-                    path.moveTo(x - gap, y - r - arm)
-                    path.lineTo(x - gap, y - r)
-                    path.arcTo(arcRect, 180f, -90f, false)
-                    path.lineTo(x + r + arm, y + gap)
-                }
-                Corner.BottomRight -> {
-                    val cx = x - r
-                    val cy = y - r
-                    arcRect.set(cx - r - gap, cy - r - gap, cx + r + gap, cy + r + gap)
-                    path.moveTo(x + gap, y - r - arm)
-                    path.lineTo(x + gap, y - r)
-                    path.arcTo(arcRect, 0f, 90f, false)
-                    path.lineTo(x - r - arm, y + gap)
-                }
-            }
+            buildBracket(corner, x, y, radius)
+            // A two-level soft halo; kept very light so the white line does not look outlined.
+            canvas.drawPath(path, shadowWidePaint)
+            canvas.drawPath(path, shadowPaint)
+            paint.color = if (corner == activeCorner) ACTIVE_COLOR else IDLE_COLOR
             canvas.drawPath(path, paint)
         }
     }
 
     /**
-     * The brackets are touchable only outside of the card, so that the views inside the footer
-     * (drag handle, reset button) keep receiving their own touches.
+     * Builds a rounded elbow that follows the corner of the card, with two short arms.
+     * Both ends use round caps, so the tips are semicircular.
+     */
+    private fun buildBracket(corner: Corner, x: Float, y: Float, radius: Float) {
+        path.reset()
+        when (corner) {
+            Corner.TopLeft -> {
+                val cx = x + cardRadius
+                val cy = y + cardRadius
+                arcRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
+                path.moveTo(x - gap, y + cardRadius + arm)
+                path.lineTo(x - gap, y + cardRadius)
+                path.arcTo(arcRect, 180f, 90f)
+                path.lineTo(x + cardRadius + arm, y - gap)
+            }
+            Corner.TopRight -> {
+                val cx = x - cardRadius
+                val cy = y + cardRadius
+                arcRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
+                path.moveTo(x - cardRadius - arm, y - gap)
+                path.lineTo(x - cardRadius, y - gap)
+                path.arcTo(arcRect, 270f, 90f)
+                path.lineTo(x + gap, y + cardRadius + arm)
+            }
+            Corner.BottomLeft -> {
+                val cx = x + cardRadius
+                val cy = y - cardRadius
+                arcRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
+                path.moveTo(x - gap, y - cardRadius - arm)
+                path.lineTo(x - gap, y - cardRadius)
+                path.arcTo(arcRect, 180f, -90f)
+                path.lineTo(x + cardRadius + arm, y + gap)
+            }
+            Corner.BottomRight -> {
+                val cx = x - cardRadius
+                val cy = y - cardRadius
+                arcRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
+                path.moveTo(x + gap, y - cardRadius - arm)
+                path.lineTo(x + gap, y - cardRadius)
+                path.arcTo(arcRect, 0f, 90f)
+                path.lineTo(x - cardRadius - arm, y + gap)
+            }
+        }
+    }
+
+    /**
+     * The corner hotspots cover the bracket area outside of the card plus a small strip inside
+     * it, so that the footer widgets and the keys further inside keep receiving their touches.
      */
     private fun hit(corner: Corner, rect: Rect, px: Float, py: Float): Boolean {
         val (cx, cy) = when (corner) {
@@ -146,14 +202,14 @@ internal class FloatingResizeFrame(
             Corner.BottomLeft -> rect.left.toFloat() to rect.bottom.toFloat()
             Corner.BottomRight -> rect.right.toFloat() to rect.bottom.toFloat()
         }
-        // Accept the bracket area itself (the arms reach slightly into the card), but not
-        // the card interior further away from the corner, so that footer widgets and the
+        // Accept the bracket area itself, plus a small strip inside the card next to the
+        // corner, but not the card interior further away, so that footer widgets and the
         // topmost keys keep receiving their own touches.
         val near = when (corner) {
-            Corner.TopLeft -> px <= cx + arm && py <= cy + arm
-            Corner.TopRight -> px >= cx - arm && py <= cy + arm
-            Corner.BottomLeft -> px <= cx + arm && py >= cy - arm
-            Corner.BottomRight -> px >= cx - arm && py >= cy - arm
+            Corner.TopLeft -> px <= cx + innerGrab && py <= cy + innerGrab
+            Corner.TopRight -> px >= cx - innerGrab && py <= cy + innerGrab
+            Corner.BottomLeft -> px <= cx + innerGrab && py >= cy - innerGrab
+            Corner.BottomRight -> px >= cx - innerGrab && py >= cy - innerGrab
         }
         return near && abs(px - cx) <= touchRadius && abs(py - cy) <= touchRadius
     }
@@ -171,6 +227,7 @@ internal class FloatingResizeFrame(
                     ?: return false
                 activeCorner = corner
                 invalidate()
+                show()
                 onGestureStart(corner, event.rawX, event.rawY)
                 return true
             }
@@ -184,6 +241,7 @@ internal class FloatingResizeFrame(
                 activeCorner = null
                 invalidate()
                 onGestureEnd()
+                hide()
                 return true
             }
         }
@@ -197,17 +255,21 @@ internal class FloatingResizeFrame(
             val x = point[0]
             val y = point[1]
             val hotspot = when (corner) {
-                Corner.TopLeft -> Rect(x - touchRadius, y - touchRadius, x, y)
-                Corner.TopRight -> Rect(x, y - touchRadius, x + touchRadius, y)
-                Corner.BottomLeft -> Rect(x - touchRadius, y, x, y + touchRadius)
-                Corner.BottomRight -> Rect(x, y, x + touchRadius, y + touchRadius)
+                Corner.TopLeft ->
+                    Rect(x - touchRadius, y - touchRadius, x + innerGrab, y + innerGrab)
+                Corner.TopRight ->
+                    Rect(x - innerGrab, y - touchRadius, x + touchRadius, y + innerGrab)
+                Corner.BottomLeft ->
+                    Rect(x - touchRadius, y - innerGrab, x + innerGrab, y + touchRadius)
+                Corner.BottomRight ->
+                    Rect(x - innerGrab, y - innerGrab, x + touchRadius, y + touchRadius)
             }
             out.op(hotspot, Region.Op.UNION)
         }
     }
 }
 
-private object ColorUtils {
-    fun withAlpha(color: Int, alpha: Int): Int =
-        Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
-}
+private const val IDLE_COLOR = 0xCCFFFFFF.toInt()
+private const val ACTIVE_COLOR = 0xFFFFFFFF.toInt()
+private const val SHADOW_WIDE_COLOR = 0x14000000
+private const val SHADOW_COLOR = 0x24000000

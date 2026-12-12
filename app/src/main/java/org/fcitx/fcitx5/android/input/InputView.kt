@@ -19,6 +19,7 @@ import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.ImageView
+import android.widget.OverScroller
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -78,6 +79,7 @@ import splitties.views.imageDrawable
 import timber.log.Timber
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 @SuppressLint("ViewConstructor")
 class InputView(
@@ -157,6 +159,87 @@ class InputView(
     private val internalPrefs = AppPrefs.getInstance().internal
     private val keyboardHeightPercentBase = advancedPrefs.keyboardHeightPercentBase
 
+    // --- Fling (inertia) and boundary spring-back for the floating keyboard drag handle ---
+
+    private val flingScroller = OverScroller(context)
+    private val flingOverscroll = dp(24)
+    private var flingMinX = 0
+    private var flingMaxX = 0
+    private var flingMinY = 0
+    private var flingMaxY = 0
+    private var springBackStarted = false
+
+    private val flingRunnable = object : Runnable {
+        override fun run() {
+            if (!floatingController.isFloating) {
+                finishFloatingFling()
+                return
+            }
+            if (flingScroller.computeScrollOffset()) {
+                floatingController.moveToRaw(flingScroller.currX, flingScroller.currY)
+                postOnAnimation(this)
+                return
+            }
+            val x = flingScroller.currX
+            val y = flingScroller.currY
+            // The fling may have overscrolled a boundary; bounce back into the allowed area.
+            if (!springBackStarted &&
+                (x < flingMinX || x > flingMaxX || y < flingMinY || y > flingMaxY)
+            ) {
+                springBackStarted = true
+                flingScroller.springBack(x, y, flingMinX, flingMaxX, flingMinY, flingMaxY)
+                postOnAnimation(this)
+                return
+            }
+            floatingController.moveToRaw(x, y)
+            // Persist the position where the keyboard came to rest.
+            floatingController.endDrag()
+            finishFloatingFling()
+        }
+    }
+
+    private fun startFloatingFling(velocityX: Float, velocityY: Float) {
+        if (!floatingController.isFloating) {
+            floatingChrome.hideResizeFrame(0)
+            return
+        }
+        val area = floatingController.availableBounds()
+        val rect = floatingController.geometry
+        if (area.isEmpty || rect.isEmpty) {
+            floatingChrome.hideResizeFrame(0)
+            return
+        }
+        flingMinX = area.left
+        flingMaxX = area.right - rect.width()
+        flingMinY = area.top
+        flingMaxY = area.bottom - rect.height()
+        if (flingMaxX < flingMinX || flingMaxY < flingMinY) {
+            // The card does not fit into the available area; do not fling it.
+            floatingChrome.hideResizeFrame()
+            return
+        }
+        springBackStarted = false
+        flingScroller.forceFinished(true)
+        flingScroller.fling(
+            rect.left, rect.top,
+            velocityX.roundToInt(), velocityY.roundToInt(),
+            flingMinX, flingMaxX, flingMinY, flingMaxY,
+            flingOverscroll, flingOverscroll
+        )
+        postOnAnimation(flingRunnable)
+    }
+
+    private fun stopFloatingFling() {
+        removeCallbacks(flingRunnable)
+        flingScroller.forceFinished(true)
+        springBackStarted = false
+    }
+
+    private fun finishFloatingFling() {
+        stopFloatingFling()
+        floatingChrome.hideResizeFrame(220L)
+    }
+
     private val floatingController = FloatingKeyboardController(
         context,
         internalPrefs,
@@ -172,18 +255,31 @@ class InputView(
         dragListener = object : FloatingKeyboardChrome.Listener {
             override fun onStart(rawX: Float, rawY: Float) {
                 popup.dismissAll()
+                stopFloatingFling()
+                beginFloatingGesture()
                 floatingController.beginDrag(rawX, rawY)
             }
 
             override fun onMove(rawX: Float, rawY: Float) = floatingController.drag(rawX, rawY)
-            override fun onEnd() = floatingController.endDrag()
+            override fun onEnd() {
+                floatingController.endDrag()
+                endFloatingGesture()
+            }
+
+            override fun onFling(velocityX: Float, velocityY: Float) =
+                startFloatingFling(velocityX, velocityY)
         },
         frameStart = { corner, rawX, rawY ->
             popup.dismissAll()
+            stopFloatingFling()
+            beginFloatingGesture()
             floatingController.beginResize(corner, rawX, rawY)
         },
         frameMove = { corner, rawX, rawY -> floatingController.resize(corner, rawX, rawY) },
-        frameEnd = { floatingController.endResize() }
+        frameEnd = {
+            floatingController.endResize()
+            endFloatingGesture()
+        }
     )
 
     private val keyboardSizePrefs = listOf(
@@ -333,6 +429,9 @@ class InputView(
 
     private var navbarBottomInset = 0
 
+    /** True while the user is dragging or resizing the floating keyboard. */
+    private var floatingGestureActive = false
+
     private fun updateKeyboardSize() {
         if (floatingController.isFloating) {
             val rect = floatingController.geometry
@@ -447,7 +546,21 @@ class InputView(
         )
     }
 
+    private fun beginFloatingGesture() {
+        if (floatingGestureActive) return
+        floatingGestureActive = true
+        service.requestInsetsUpdate()
+    }
+
+    private fun endFloatingGesture() {
+        if (!floatingGestureActive) return
+        floatingGestureActive = false
+        service.requestInsetsUpdate()
+    }
+
     private fun onFloatingKeyboardModeChanged(floating: Boolean) {
+        stopFloatingFling()
+        endFloatingGesture()
         popup.dismissAll()
         if (floating) {
             prepareFloatingKeyboardView()
@@ -625,12 +738,19 @@ class InputView(
     fun computeFloatingInsets(outInsets: Insets): Boolean {
         if (!floatingController.isFloating) return false
         val region = Region()
-        addViewBounds(keyboardView, region)
-        addViewBounds(preedit.ui.root, region)
-        addViewBounds(floatingChrome.dragHandle, region)
-        addViewBounds(floatingChrome.resetButton, region)
-        floatingChrome.resizeFrame.collectTouchBounds(region)
-        popup.collectVisibleBounds(region)
+        if (floatingGestureActive) {
+            // While the keyboard is being moved or resized, keep the whole window touchable.
+            // Otherwise a fast drag can outrun the region update and the system stops
+            // delivering the gesture to us in the middle of the drag.
+            region.set(0, 0, width, height)
+        } else {
+            addViewBounds(keyboardView, region)
+            addViewBounds(preedit.ui.root, region)
+            addViewBounds(floatingChrome.dragHandle, region)
+            addViewBounds(floatingChrome.resetButton, region)
+            floatingChrome.resizeFrame.collectTouchBounds(region)
+            popup.collectVisibleBounds(region)
+        }
         if (region.isEmpty) {
             // Never advertise an empty touchable region: it would make the window non-interactive.
             region.set(0, 0, 1, 1)
@@ -733,6 +853,7 @@ class InputView(
     override fun onDetachedFromWindow() {
         advancedPrefs.unregisterOnChangeListener(onKeyboardSizeChangeListener)
         keyboardPrefs.unregisterOnChangeListener(onKeyboardSizeChangeListener)
+        stopFloatingFling()
         popup.onVisibleBoundsChanged = null
         // clear DynamicScope, implies that InputView should not be attached again after detached.
         scope.clear()

@@ -12,6 +12,7 @@ import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -58,6 +59,9 @@ internal class FloatingKeyboardChrome(
         fun onStart(rawX: Float, rawY: Float)
         fun onMove(rawX: Float, rawY: Float)
         fun onEnd()
+
+        /** Called after [onEnd] when the drag was released with a fling velocity (px/s). */
+        fun onFling(velocityX: Float, velocityY: Float)
     }
 
     companion object {
@@ -87,13 +91,17 @@ internal class FloatingKeyboardChrome(
 
     private val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop
     private val doubleTapTimeout = ViewConfiguration.getDoubleTapTimeout().toLong()
+    private val minFlingVelocity = ViewConfiguration.get(ctx).scaledMinimumFlingVelocity
+    private val maxFlingVelocity = ViewConfiguration.get(ctx).scaledMaximumFlingVelocity
 
     private var downX = 0f
     private var downY = 0f
     private var moved = false
+    private var bracketsShown = false
     private var lastTapTime = 0L
     private var lastTapX = 0f
     private var lastTapY = 0f
+    private var velocityTracker: VelocityTracker? = null
 
     private val rippleColor = ColorStateList.valueOf(theme.keyPressHighlightColor)
 
@@ -112,9 +120,13 @@ internal class FloatingKeyboardChrome(
                 MotionEvent.ACTION_DOWN -> {
                     view.isPressed = true
                     moved = false
+                    bracketsShown = false
                     downX = event.rawX
                     downY = event.rawY
                     InputFeedbacks.hapticFeedback(view)
+                    velocityTracker?.recycle()
+                    velocityTracker = VelocityTracker.obtain()
+                    addVelocityMovement(event)
                     listener.onStart(event.rawX, event.rawY)
                     listener.onMove(event.rawX, event.rawY)
                 }
@@ -122,11 +134,24 @@ internal class FloatingKeyboardChrome(
                     if (abs(event.rawX - downX) > touchSlop || abs(event.rawY - downY) > touchSlop) {
                         moved = true
                     }
+                    if (moved && !bracketsShown) {
+                        bracketsShown = true
+                        resizeFrame.show()
+                    }
+                    addVelocityMovement(event)
                     listener.onMove(event.rawX, event.rawY)
                 }
                 MotionEvent.ACTION_UP -> {
                     view.isPressed = false
                     listener.onEnd()
+                    addVelocityMovement(event)
+                    val (vx, vy) = flingVelocity()
+                    if (moved && (abs(vx) > minFlingVelocity || abs(vy) > minFlingVelocity)) {
+                        // brackets stay visible until the fling settles
+                        listener.onFling(vx, vy)
+                    } else {
+                        resizeFrame.hide()
+                    }
                     if (!moved) {
                         maybeDock(event)
                     }
@@ -137,11 +162,38 @@ internal class FloatingKeyboardChrome(
                     view.isPressed = false
                     listener.onEnd()
                     moved = false
+                    bracketsShown = false
+                    velocityTracker?.recycle()
+                    velocityTracker = null
+                    resizeFrame.hide()
                 }
                 else -> {}
             }
             true
         }
+
+    /**
+     * VelocityTracker works on the event coordinates local to the view. The drag handle moves
+     * together with the finger, so local coordinates stay almost constant; translate a copy of
+     * the event to the raw (screen) coordinates instead.
+     */
+    private fun addVelocityMovement(event: MotionEvent) {
+        val tracker = velocityTracker ?: return
+        val copy = MotionEvent.obtain(event)
+        copy.offsetLocation(event.rawX - event.x, event.rawY - event.y)
+        tracker.addMovement(copy)
+        copy.recycle()
+    }
+
+    private fun flingVelocity(): Pair<Float, Float> {
+        val tracker = velocityTracker ?: return 0f to 0f
+        tracker.computeCurrentVelocity(1000, maxFlingVelocity.toFloat())
+        val vx = tracker.xVelocity
+        val vy = tracker.yVelocity
+        tracker.recycle()
+        velocityTracker = null
+        return vx to vy
+    }
 
     /** Double tapping the drag handle brings the keyboard back to the docked layout. */
     private fun maybeDock(event: MotionEvent) {
@@ -161,8 +213,11 @@ internal class FloatingKeyboardChrome(
 
     /** Fullscreen overlay that draws the corner brackets and handles corner drags. */
     val resizeFrame = FloatingResizeFrame(
-        ctx, theme, ctx.dp(CARD_CORNER_RADIUS_DP), frameStart, frameMove, frameEnd
+        ctx, ctx.dp(CARD_CORNER_RADIUS_DP), frameStart, frameMove, frameEnd
     )
+
+    /** Fade the brackets out, after [delayMs] so the final position of a fling can be seen. */
+    fun hideResizeFrame(delayMs: Long = 260L) = resizeFrame.hide(delayMs)
 
     val dragHandle: ImageView = imageView {
         isClickable = true

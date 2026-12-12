@@ -212,6 +212,22 @@ internal class FloatingKeyboardController(
         persistPosition()
     }
 
+    /**
+     * Snapshot of the area the keyboard is allowed to occupy, used by the fling animation.
+     */
+    fun availableBounds(): Rect = if (available.isEmpty) Rect() else Rect(available)
+
+    /**
+     * Move the keyboard to an absolute position without clamping, for animations that handle
+     * their own bounds (fling overscroll and spring-back).
+     */
+    fun moveToRaw(x: Int, y: Int) {
+        if (!isFloating) return
+        if (geometry.left == x && geometry.top == y) return
+        geometry.offsetTo(x, y)
+        notifyGeometryChanged()
+    }
+
     fun beginResize(corner: Corner, rawX: Float, rawY: Float) {
         if (!isFloating) return
         resizeStartX = rawX
