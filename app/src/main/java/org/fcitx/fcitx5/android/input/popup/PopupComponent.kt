@@ -5,6 +5,7 @@
 package org.fcitx.fcitx5.android.input.popup
 
 import android.graphics.Rect
+import android.graphics.Region
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -44,6 +45,35 @@ class PopupComponent :
 
     private val showingContainerUi = HashMap<Int, PopupContainerUi>()
 
+    /**
+     * Invoked whenever a popup is shown or dismissed, so that floating keyboard users can
+     * recalculate the IME touchable region.
+     */
+    var onVisibleBoundsChanged: (() -> Unit)? = null
+
+    private val location = intArrayOf(0, 0)
+
+    private fun notifyVisibleBoundsChanged() {
+        onVisibleBoundsChanged?.invoke()
+    }
+
+    /**
+     * Union the bounds of all visible popup views into [out].
+     */
+    fun collectVisibleBounds(out: Region) {
+        for (i in 0 until root.childCount) {
+            val child = root.getChildAt(i)
+            if (child.visibility != View.VISIBLE || child.width <= 0 || child.height <= 0) continue
+            child.getLocationInWindow(location)
+            val left = location[0]
+            val top = location[1]
+            out.op(
+                Rect(left, top, left + child.width, top + child.height),
+                Region.Op.UNION
+            )
+        }
+    }
+
     private val keyBottomMargin by lazy {
         context.dp(ThemeManager.prefs.keyVerticalMargin.getValue())
     }
@@ -63,6 +93,12 @@ class PopupComponent :
 
     private val rootLocation = intArrayOf(0, 0)
     private val rootBounds: Rect = Rect()
+    var floatingBounds: Rect? = null
+
+    private fun popupBounds(): Rect {
+        val safe = floatingBounds ?: return rootBounds
+        return Rect(safe).apply { offset(rootBounds.left, rootBounds.top) }
+    }
 
     val root by lazy {
         context.frameLayout {
@@ -96,8 +132,8 @@ class PopupComponent :
         }
         popup.root.layoutParams = FrameLayout.LayoutParams(popupWidth, popupHeight).apply {
             // align popup bottom with key border bottom [^1]
-            topMargin = bounds.bottom - popupHeight - keyBottomMargin
-            leftMargin = (bounds.left + bounds.right - popupWidth) / 2
+            topMargin = maxOf(bounds.bottom - popupHeight - keyBottomMargin, popupBounds().top) - rootBounds.top
+            leftMargin = (bounds.left + bounds.right - popupWidth) / 2 - rootBounds.left
         }
         // make sure that popup.root does not have parent view before adding it under root container
         // it's wired that on some devices it would have a parent view despite it was newly created
@@ -136,7 +172,7 @@ class PopupComponent :
         val keyboardUi = PopupKeyboardUi(
             context,
             theme,
-            rootBounds,
+            popupBounds(),
             bounds,
             { dismissPopup(viewId) },
             popupRadius,
@@ -157,7 +193,7 @@ class PopupComponent :
         val menuUi = PopupMenuUi(
             context,
             theme,
-            rootBounds,
+            popupBounds(),
             bounds,
             { dismissPopup(viewId) },
             menu.items,
@@ -173,6 +209,8 @@ class PopupComponent :
             })
         }
         showingContainerUi[viewId] = ui
+        // the new container has not been laid out yet, notify after the next layout pass
+        root.post { notifyVisibleBoundsChanged() }
     }
 
     private fun changeFocus(viewId: Int, x: Float, y: Float): Boolean {
@@ -203,6 +241,7 @@ class PopupComponent :
         showingContainerUi[viewId]?.also {
             showingContainerUi.remove(viewId)
             root.removeView(it.root)
+            notifyVisibleBoundsChanged()
         }
     }
 
@@ -210,6 +249,7 @@ class PopupComponent :
         showingEntryUi.remove(viewId)
         root.removeView(popup.root)
         freeEntryUi.add(popup)
+        notifyVisibleBoundsChanged()
     }
 
     fun dismissAll() {
@@ -229,6 +269,7 @@ class PopupComponent :
             freeEntryUi.add(entry)
         }
         showingEntryUi.clear()
+        notifyVisibleBoundsChanged()
     }
 
     val listener = PopupActionListener { action ->

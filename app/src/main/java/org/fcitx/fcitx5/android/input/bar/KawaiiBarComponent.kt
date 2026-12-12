@@ -112,7 +112,6 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     private var isInlineSuggestionPresent: Boolean = false
     private var isCapabilityFlagsPassword: Boolean = false
     private var isKeyboardLayoutNumber: Boolean = false
-    private var isToolbarManuallyToggled: Boolean = false
 
     private enum class NumberRowState { Auto, ForceShow, ForceHide }
 
@@ -186,7 +185,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
              * isToolbarManuallyToggled |  true |   Empty | Toolbar
              *                          | false | Toolbar |   Empty
              */
-            expandToolbarByDefault == isToolbarManuallyToggled -> IdleUi.State.Empty
+            expandToolbarByDefault == service.isToolbarManuallyToggled -> IdleUi.State.Empty
             else -> IdleUi.State.Toolbar
         }
         if (newState == idleUi.currentState) return
@@ -266,15 +265,15 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             menuButton.setOnClickListener {
                 when (idleUi.currentState) {
                     IdleUi.State.Empty -> {
-                        isToolbarManuallyToggled = !expandToolbarByDefault
+                        service.isToolbarManuallyToggled = !expandToolbarByDefault
                         evalIdleUiState(fromUser = true)
                     }
                     IdleUi.State.Toolbar -> {
-                        isToolbarManuallyToggled = expandToolbarByDefault
+                        service.isToolbarManuallyToggled = expandToolbarByDefault
                         evalIdleUiState(fromUser = true)
                     }
                     else -> {
-                        isToolbarManuallyToggled = !expandToolbarByDefault
+                        service.isToolbarManuallyToggled = !expandToolbarByDefault
                         idleUi.updateState(IdleUi.State.Toolbar, fromUser = true)
                     }
                 }
@@ -543,6 +542,33 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     fun onKeyboardLayoutSwitched(isNumber: Boolean) {
         isKeyboardLayoutNumber = isNumber
         evalIdleUiState()
+    }
+
+    /**
+     * Update the floating keyboard action in the toolbar.
+     *
+     * @param supported Whether floating mode is available in the current orientation.
+     * @param active Whether the keyboard is currently floating.
+     * @param onClick Invoked when the user taps the action.
+     */
+    fun setFloatingKeyboardAction(
+        supported: Boolean,
+        active: Boolean,
+        onClick: () -> Unit
+    ) {
+        idleUi.buttonsUi.floatingKeyboardButton.apply {
+            visibility = if (supported) View.VISIBLE else View.GONE
+            if (supported) {
+                setOnClickListener { onClick() }
+                if (active) {
+                    setIcon(R.drawable.ic_baseline_dock_keyboard_24)
+                    contentDescription = context.getString(R.string.dock_keyboard)
+                } else {
+                    setIcon(R.drawable.ic_baseline_floating_keyboard_24)
+                    contentDescription = context.getString(R.string.float_keyboard)
+                }
+            }
+        }
     }
 
 }
