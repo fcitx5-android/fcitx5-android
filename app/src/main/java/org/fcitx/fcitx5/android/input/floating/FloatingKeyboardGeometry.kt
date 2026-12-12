@@ -102,10 +102,15 @@ internal object FloatingKeyboardGeometry {
         minWidth: Int,
         minHeight: Int
     ): Bounds {
-        var left = start.left
-        var top = start.top
-        var right = start.right
-        var bottom = start.bottom
+        if (available.width <= 0 || available.height <= 0) return start
+        // The window can shrink or move while a corner is held. Keep the fixed
+        // edge inside the new bounds with enough room for the minimum size.
+        val minW = minWidth.coerceIn(1, available.width)
+        val minH = minHeight.coerceIn(1, available.height)
+        var left = start.left.coerceIn(available.left, available.right - minW)
+        var top = start.top.coerceIn(available.top, available.bottom - minH)
+        var right = start.right.coerceIn(available.left + minW, available.right)
+        var bottom = start.bottom.coerceIn(available.top + minH, available.bottom)
         when (corner) {
             Corner.TopLeft -> {
                 left += dx
@@ -124,8 +129,6 @@ internal object FloatingKeyboardGeometry {
                 bottom += dy
             }
         }
-        val minW = minWidth.coerceAtMost(available.width).coerceAtLeast(1)
-        val minH = minHeight.coerceAtMost(available.height).coerceAtLeast(1)
         when (corner) {
             Corner.TopLeft, Corner.BottomLeft ->
                 left = left.coerceIn(available.left, right - minW)

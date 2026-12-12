@@ -50,10 +50,10 @@ internal class FloatingResizeFrame(
     private val gap = dp(4)
     private val arm = dp(16)
     private val strokeWidth = dp(3)
-    private val touchRadius = dp(44)
+    private val touchRadius = dp(28)
 
     /** How far the corner hotspot may reach into the card, next to the corner. */
-    private val innerGrab = dp(14)
+    private val innerGrab = dp(10)
 
     private val path = Path()
     private val arcRect = RectF()
@@ -109,6 +109,7 @@ internal class FloatingResizeFrame(
         animate().cancel()
         animate()
             .alpha(1f)
+            .setStartDelay(0L)
             .setDuration(SHOW_DURATION_MS)
             .start()
     }
@@ -248,8 +249,11 @@ internal class FloatingResizeFrame(
         return false
     }
 
-    /** Add the touchable corner hotspots to [out], for the IME touchable region. */
+    private val windowOffset = IntArray(2)
+
+    /** Add corner hotspots in window coordinates to the IME touchable region. */
     fun collectTouchBounds(out: Region) {
+        getLocationInWindow(windowOffset)
         val rect = target ?: return
         for ((corner, point) in corners(rect)) {
             val x = point[0]
@@ -264,6 +268,7 @@ internal class FloatingResizeFrame(
                 Corner.BottomRight ->
                     Rect(x - innerGrab, y - innerGrab, x + touchRadius, y + touchRadius)
             }
+            hotspot.offset(windowOffset[0], windowOffset[1])
             out.op(hotspot, Region.Op.UNION)
         }
     }
@@ -272,4 +277,4 @@ internal class FloatingResizeFrame(
 private const val IDLE_COLOR = 0xCCFFFFFF.toInt()
 private const val ACTIVE_COLOR = 0xFFFFFFFF.toInt()
 private const val SHADOW_WIDE_COLOR = 0x14000000
-private const val SHADOW_COLOR = 0x24000000
+private const val SHADOW_COLOR = 0x55000000

@@ -153,4 +153,36 @@ class FloatingKeyboardGeometryTest {
         assertEquals(start.right, tiny.right)
         assertEquals(start.bottom, tiny.bottom)
     }
+
+    @Test
+    fun resizeSurvivesWindowShrinkingDuringGesture() {
+        val area = Bounds(50, 25, 250, 160)
+        val previous = Bounds(500, 300, 1100, 700)
+        for (corner in Corner.entries) {
+            assertEquals(area, FloatingKeyboardGeometry.resizedBounds(
+                area, previous, corner, 30, -40, 240, 168
+            ))
+        }
+    }
+
+    @Test
+    fun oldSmallSizeAndAllCornerDragsRespectMinimum() {
+        val area = Bounds(10, 20, 810, 320)
+        val minimum = SizeI(300, 228)
+        assertEquals(minimum, FloatingKeyboardGeometry.sizeFor(
+            area, 30, 56, 1.5f, minimum.width, minimum.height, 0.82f
+        ))
+        val start = Bounds(100, 30, 600, 300)
+        for (corner in Corner.entries) {
+            val left = corner == Corner.TopLeft || corner == Corner.BottomLeft
+            val top = corner == Corner.TopLeft || corner == Corner.TopRight
+            val result = FloatingKeyboardGeometry.resizedBounds(
+                area, start, corner, if (left) 900 else -900, if (top) 900 else -900,
+                minimum.width, minimum.height
+            )
+            assertEquals(minimum, SizeI(result.width, result.height))
+            assertEquals(if (left) start.right else start.left, if (left) result.right else result.left)
+            assertEquals(if (top) start.bottom else start.top, if (top) result.bottom else result.top)
+        }
+    }
 }

@@ -8,18 +8,16 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
-import android.view.Gravity
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.TextView
 import androidx.core.view.updateLayoutParams
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.InputFeedbacks
@@ -31,7 +29,6 @@ import splitties.views.dsl.core.frameLayout
 import splitties.views.dsl.core.imageView
 import splitties.views.dsl.core.lParams
 import splitties.views.dsl.core.matchParent
-import splitties.views.dsl.core.textView
 import splitties.views.imageResource
 import kotlin.math.abs
 
@@ -65,28 +62,19 @@ internal class FloatingKeyboardChrome(
     }
 
     companion object {
-        private const val HANDLE_BAR_HEIGHT_DP = 36
-        private const val HANDLE_WIDTH_DP = 72
-        private const val HANDLE_HEIGHT_DP = 24
-        private const val RESET_HEIGHT_DP = 24
-        private const val FOOTER_SIDE_PADDING_DP = 8
+        const val FOOTER_HEIGHT_DP = 36
 
-        /** Height of the footer that is reserved at the bottom of the floating keyboard card. */
-        const val FOOTER_HEIGHT_DP = HANDLE_BAR_HEIGHT_DP
-
-        /** Space around the card that is needed to draw the corner brackets. */
         const val FRAME_MARGIN_DP = 20
 
         /** Corner radius of the floating keyboard card; the resize brackets follow it. */
-        const val CARD_CORNER_RADIUS_DP = 12
+        const val CARD_CORNER_RADIUS_DP = 16
     }
 
     val frameMargin = ctx.dp(FRAME_MARGIN_DP)
 
-    private val handleWidth = ctx.dp(HANDLE_WIDTH_DP)
-    private val handleHeight = ctx.dp(HANDLE_HEIGHT_DP)
-    private val resetHeight = ctx.dp(RESET_HEIGHT_DP)
-    private val footerSidePadding = ctx.dp(FOOTER_SIDE_PADDING_DP)
+    private val handleWidth = ctx.dp(96)
+    private val resetWidth = ctx.dp(44)
+    private val footerSidePadding = ctx.dp(10)
     private val footerHeight = ctx.dp(FOOTER_HEIGHT_DP)
 
     private val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop
@@ -105,14 +93,10 @@ internal class FloatingKeyboardChrome(
 
     private val rippleColor = ColorStateList.valueOf(theme.keyPressHighlightColor)
 
-    private fun pillBackground(radius: Int): GradientDrawable = GradientDrawable().apply {
-        cornerRadius = radius.toFloat()
-        setColor(theme.altKeyBackgroundColor)
-        setStroke(ctx.dp(1), theme.dividerColor)
-    }
-
-    private fun pillRipple(radius: Int) =
-        RippleDrawable(rippleColor, pillBackground(radius), null)
+    private fun footerRipple() = RippleDrawable(rippleColor, null, GradientDrawable().apply {
+        cornerRadius = footerHeight / 2f
+        setColor(android.graphics.Color.WHITE)
+    })
 
     private fun touchHandler(listener: Listener): View.OnTouchListener =
         View.OnTouchListener { view, event ->
@@ -128,7 +112,6 @@ internal class FloatingKeyboardChrome(
                     velocityTracker = VelocityTracker.obtain()
                     addVelocityMovement(event)
                     listener.onStart(event.rawX, event.rawY)
-                    listener.onMove(event.rawX, event.rawY)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (abs(event.rawX - downX) > touchSlop || abs(event.rawY - downY) > touchSlop) {
@@ -136,10 +119,11 @@ internal class FloatingKeyboardChrome(
                     }
                     if (moved && !bracketsShown) {
                         bracketsShown = true
+                        lastTapTime = 0L
                         resizeFrame.show()
                     }
                     addVelocityMovement(event)
-                    listener.onMove(event.rawX, event.rawY)
+                    if (moved) listener.onMove(event.rawX, event.rawY)
                 }
                 MotionEvent.ACTION_UP -> {
                     view.isPressed = false
@@ -224,10 +208,12 @@ internal class FloatingKeyboardChrome(
         isFocusable = true
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         contentDescription = ctx.getString(R.string.drag_floating_keyboard)
-        imageResource = R.drawable.ic_baseline_drag_handle_24
-        imageTintList = ColorStateList.valueOf(theme.altKeyTextColor)
-        scaleType = ImageView.ScaleType.CENTER_INSIDE
-        background = pillRipple(handleHeight / 2)
+        // Keep the entire footer height touchable around the slim grip.
+        background = InsetDrawable(GradientDrawable().apply {
+            cornerRadius = ctx.dp(3).toFloat()
+            setColor(theme.altKeyTextColor)
+        }, ctx.dp(20), ctx.dp(16), ctx.dp(20), ctx.dp(16))
+        foreground = footerRipple()
         setOnTouchListener(touchHandler(dragListener))
         // activating the handle from an accessibility service docks the keyboard
         accessibilityDelegate = object : View.AccessibilityDelegate() {
@@ -243,27 +229,25 @@ internal class FloatingKeyboardChrome(
         }
     }
 
-    val resetButton: TextView = textView {
-        text = ctx.getString(R.string.reset_floating_keyboard)
-        textSize = 12f
-        setTextColor(theme.altKeyTextColor)
-        gravity = Gravity.CENTER
-        isClickable = true
+    val resetButton: ImageView = imageView {
+        imageResource = R.drawable.ic_baseline_settings_backup_restore_24
+        imageTintList = ColorStateList.valueOf(theme.altKeyTextColor)
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setPadding(ctx.dp(12), ctx.dp(8), ctx.dp(12), ctx.dp(8))
         isFocusable = true
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         contentDescription = ctx.getString(R.string.reset_floating_keyboard)
-        background = pillRipple(resetHeight / 2)
-        setPadding(ctx.dp(10), 0, ctx.dp(10), 0)
+        background = footerRipple()
         setOnClickListener { onReset() }
     }
 
     override val root: FrameLayout = frameLayout {
+        isMotionEventSplittingEnabled = false
         isClickable = false
         isFocusable = false
         // Must stay above the floating keyboard card, which has a 6dp elevation.
         elevation = ctx.dp(8).toFloat()
-        add(dragHandle, lParams(handleWidth, handleHeight))
-        add(resetButton, lParams(ViewGroup.LayoutParams.WRAP_CONTENT, resetHeight))
+        add(dragHandle, lParams(handleWidth, footerHeight))
+        add(resetButton, lParams(resetWidth, footerHeight))
         add(resizeFrame, lParams(matchParent, matchParent))
     }
 
@@ -273,36 +257,24 @@ internal class FloatingKeyboardChrome(
             root.visibility = if (value) View.VISIBLE else View.GONE
         }
 
-    private fun FrameLayout.LayoutParams.setPosition(left: Int, top: Int) {
-        leftMargin = left
-        topMargin = top
+    fun positionTo(keyboard: Rect) {
+        resizeFrame.target = keyboard
+        val top = keyboard.bottom - footerHeight
+        val inset = footerSidePadding.coerceAtMost(keyboard.width() / 12)
+        val buttonWidth = resetWidth.coerceAtMost(keyboard.width() / 4)
+        val gripWidth = handleWidth.coerceAtMost(keyboard.width() - 2 * (buttonWidth + inset))
+        dragHandle.place(keyboard.centerX() - gripWidth / 2, top, gripWidth)
+        resetButton.place(keyboard.right - inset - buttonWidth, top, buttonWidth)
     }
 
-    /**
-     * Position the chrome around the floating keyboard rectangle.
-     */
-    fun positionTo(keyboard: Rect, containerWidth: Int, containerHeight: Int) {
-        resizeFrame.target = keyboard
-        val handleCenterX = keyboard.centerX()
-        val handleLeft = (handleCenterX - handleWidth / 2)
-            .coerceIn(0, (containerWidth - handleWidth).coerceAtLeast(0))
-        // the drag handle lives in the footer inside the keyboard card
-        val footerTop = keyboard.bottom - footerHeight
-        val handleTop = footerTop + (footerHeight - handleHeight) / 2
-        dragHandle.updateLayoutParams<FrameLayout.LayoutParams> {
-            setPosition(handleLeft, handleTop.coerceIn(0, (containerHeight - handleHeight).coerceAtLeast(0)))
-        }
-        resetButton.measure(
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-        )
-        val resetWidth = resetButton.measuredWidth.coerceAtLeast(ctx.dp(56))
-        resetButton.updateLayoutParams<FrameLayout.LayoutParams> {
-            width = resetWidth
-            height = resetHeight
-            val left = (keyboard.right - footerSidePadding - resetWidth)
-                .coerceIn(keyboard.left, (containerWidth - resetWidth).coerceAtLeast(0))
-            setPosition(left, handleTop.coerceIn(0, (containerHeight - resetHeight).coerceAtLeast(0)))
+    private fun View.place(left: Int, top: Int, targetWidth: Int) {
+        val params = layoutParams as FrameLayout.LayoutParams
+        if (params.leftMargin == left && params.topMargin == top && params.width == targetWidth) return
+        updateLayoutParams<FrameLayout.LayoutParams> {
+            gravity = android.view.Gravity.LEFT or android.view.Gravity.TOP
+            leftMargin = left
+            topMargin = top
+            width = targetWidth
         }
     }
 }

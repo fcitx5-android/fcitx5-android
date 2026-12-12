@@ -19,7 +19,6 @@ import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.ImageView
-import android.widget.OverScroller
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -40,6 +39,7 @@ import org.fcitx.fcitx5.android.input.broadcast.PreeditEmptyStateComponent
 import org.fcitx.fcitx5.android.input.broadcast.PunctuationComponent
 import org.fcitx.fcitx5.android.input.broadcast.ReturnKeyDrawableComponent
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateComponent
+import org.fcitx.fcitx5.android.input.floating.FloatingKeyboardFling
 import org.fcitx.fcitx5.android.input.floating.FloatingKeyboardChrome
 import org.fcitx.fcitx5.android.input.floating.FloatingKeyboardController
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener
@@ -79,7 +79,6 @@ import splitties.views.imageDrawable
 import timber.log.Timber
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 @SuppressLint("ViewConstructor")
 class InputView(
@@ -159,103 +158,33 @@ class InputView(
     private val internalPrefs = AppPrefs.getInstance().internal
     private val keyboardHeightPercentBase = advancedPrefs.keyboardHeightPercentBase
 
-    // --- Fling (inertia) and boundary spring-back for the floating keyboard drag handle ---
-
-    private val flingScroller = OverScroller(context)
-    private val flingOverscroll = dp(24)
-    private var flingMinX = 0
-    private var flingMaxX = 0
-    private var flingMinY = 0
-    private var flingMaxY = 0
-    private var springBackStarted = false
-
-    private val flingRunnable = object : Runnable {
-        override fun run() {
-            if (!floatingController.isFloating) {
-                finishFloatingFling()
-                return
-            }
-            if (flingScroller.computeScrollOffset()) {
-                floatingController.moveToRaw(flingScroller.currX, flingScroller.currY)
-                postOnAnimation(this)
-                return
-            }
-            val x = flingScroller.currX
-            val y = flingScroller.currY
-            // The fling may have overscrolled a boundary; bounce back into the allowed area.
-            if (!springBackStarted &&
-                (x < flingMinX || x > flingMaxX || y < flingMinY || y > flingMaxY)
-            ) {
-                springBackStarted = true
-                flingScroller.springBack(x, y, flingMinX, flingMaxX, flingMinY, flingMaxY)
-                postOnAnimation(this)
-                return
-            }
-            floatingController.moveToRaw(x, y)
-            // Persist the position where the keyboard came to rest.
-            floatingController.endDrag()
-            finishFloatingFling()
-        }
-    }
-
-    private fun startFloatingFling(velocityX: Float, velocityY: Float) {
-        if (!floatingController.isFloating) {
-            floatingChrome.hideResizeFrame(0)
-            return
-        }
-        val area = floatingController.availableBounds()
-        val rect = floatingController.geometry
-        if (area.isEmpty || rect.isEmpty) {
-            floatingChrome.hideResizeFrame(0)
-            return
-        }
-        flingMinX = area.left
-        flingMaxX = area.right - rect.width()
-        flingMinY = area.top
-        flingMaxY = area.bottom - rect.height()
-        if (flingMaxX < flingMinX || flingMaxY < flingMinY) {
-            // The card does not fit into the available area; do not fling it.
-            floatingChrome.hideResizeFrame()
-            return
-        }
-        springBackStarted = false
-        flingScroller.forceFinished(true)
-        flingScroller.fling(
-            rect.left, rect.top,
-            velocityX.roundToInt(), velocityY.roundToInt(),
-            flingMinX, flingMaxX, flingMinY, flingMaxY,
-            flingOverscroll, flingOverscroll
-        )
-        postOnAnimation(flingRunnable)
-    }
-
-    private fun stopFloatingFling() {
-        removeCallbacks(flingRunnable)
-        flingScroller.forceFinished(true)
-        springBackStarted = false
-    }
-
-    private fun finishFloatingFling() {
-        stopFloatingFling()
-        floatingChrome.hideResizeFrame(220L)
-    }
-
     private val floatingController = FloatingKeyboardController(
         context,
+        KawaiiBarComponent.HEIGHT,
+        FloatingKeyboardChrome.FOOTER_HEIGHT_DP,
         internalPrefs,
         onModeChanged = { floating -> onFloatingKeyboardModeChanged(floating) },
         onGeometryChanged = { geometry -> applyFloatingGeometry(geometry) }
     )
 
+    private val floatingFling = FloatingKeyboardFling(this, floatingController, ::onFlingFinished)
+
+    private fun onFlingFinished() {
+        floatingChrome.hideResizeFrame()
+    }
+
     private val floatingChrome = FloatingKeyboardChrome(
         context,
         theme,
         onDock = { floatingController.setFloating(false, persist = true) },
-        onReset = { floatingController.reset() },
+        onReset = {
+            floatingFling.stop()
+            floatingController.reset()
+        },
         dragListener = object : FloatingKeyboardChrome.Listener {
             override fun onStart(rawX: Float, rawY: Float) {
                 popup.dismissAll()
-                stopFloatingFling()
+                floatingFling.stop()
                 beginFloatingGesture()
                 floatingController.beginDrag(rawX, rawY)
             }
@@ -267,11 +196,11 @@ class InputView(
             }
 
             override fun onFling(velocityX: Float, velocityY: Float) =
-                startFloatingFling(velocityX, velocityY)
+                floatingFling.start(velocityX, velocityY)
         },
         frameStart = { corner, rawX, rawY ->
             popup.dismissAll()
-            stopFloatingFling()
+            floatingFling.stop()
             beginFloatingGesture()
             floatingController.beginResize(corner, rawX, rawY)
         },
@@ -460,7 +389,10 @@ class InputView(
                 bottomMargin = navbarBottomInset
             }
         }
-        val sidePadding = keyboardSidePaddingPx
+        val sidePadding = if (floatingController.isFloating) {
+            val spare = (floatingController.geometry.width() - floatingController.minWidthPx).coerceAtLeast(0)
+            keyboardSidePaddingPx.coerceAtMost(spare / 2)
+        } else keyboardSidePaddingPx
         if (sidePadding == 0) {
             // hide side padding space views when unnecessary
             leftPaddingSpace.visibility = GONE
@@ -496,7 +428,7 @@ class InputView(
         bottomPaddingSpace.updateLayoutParams<LayoutParams> {
             bottomMargin = if (floatingController.isFloating) 0 else navbarBottomInset
         }
-        if (floatingController.isFloating) {
+        if (isLandscape()) {
             updateFloatingEnvironment(restore = false)
         }
         return insets
@@ -504,19 +436,9 @@ class InputView(
 
     private fun setupFloatingKeyboard() {
         floatingChrome.visible = false
-        // Keep the chrome aligned with the keyboard card even when the geometry passed to
-        // applyFloatingGeometry and the final layout differ (e.g. due to a deferred layout pass).
-        keyboardView.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-            if (floatingController.isFloating) {
-                val location = IntArray(2)
-                view.getLocationInWindow(location)
-                val left = location[0]
-                val top = location[1]
-                floatingChrome.positionTo(
-                    Rect(left, top, left + view.width, top + view.height),
-                    width,
-                    height
-                )
+        keyboardView.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+            if (floatingController.isFloating && right > left && bottom > top) {
+                floatingChrome.positionTo(Rect(left, top, right, bottom))
             }
         }
         popup.onVisibleBoundsChanged = {
@@ -540,7 +462,7 @@ class InputView(
 
     private fun updateFloatingKeyboardAction() {
         kawaiiBar.setFloatingKeyboardAction(
-            supported = isLandscape(),
+            supported = floatingController.canFloat,
             active = floatingController.isFloating,
             onClick = { floatingController.toggle() }
         )
@@ -559,7 +481,7 @@ class InputView(
     }
 
     private fun onFloatingKeyboardModeChanged(floating: Boolean) {
-        stopFloatingFling()
+        floatingFling.stop()
         endFloatingGesture()
         popup.dismissAll()
         if (floating) {
@@ -578,13 +500,18 @@ class InputView(
         keyboardView.background = GradientDrawable().apply {
             cornerRadius = dp(FloatingKeyboardChrome.CARD_CORNER_RADIUS_DP).toFloat()
             setColor(theme.keyboardColor)
-            setStroke(dp(1), theme.dividerColor)
+        }
+        // Draw above the toolbar and the custom background, which cover the card fill.
+        keyboardView.foreground = GradientDrawable().apply {
+            cornerRadius = dp(FloatingKeyboardChrome.CARD_CORNER_RADIUS_DP).toFloat()
+            setStroke(dp(1), if (theme.isDark) 0x66FFFFFF else 0x520F172A)
         }
         keyboardView.clipToOutline = true
         keyboardView.elevation = dp(6).toFloat()
     }
 
     private fun restoreDockedKeyboardView() {
+        keyboardView.foreground = null
         keyboardView.background = null
         keyboardView.clipToOutline = false
         keyboardView.elevation = 0f
@@ -606,6 +533,7 @@ class InputView(
 
     private fun applyFloatingGeometry(rect: Rect) {
         if (!floatingController.isFloating || rect.isEmpty) return
+        val sizeChanged = keyboardView.layoutParams.height != rect.height() || keyboardView.layoutParams.width != rect.width()
         keyboardView.updateLayoutParams<ConstraintLayout.LayoutParams> {
             leftToLeft = ConstraintLayout.LayoutParams.PARENT_ID
             topToTop = ConstraintLayout.LayoutParams.PARENT_ID
@@ -619,10 +547,9 @@ class InputView(
             width = rect.width()
             height = rect.height()
         }
-        keyboardView.requestLayout()
-        updateKeyboardSize()
+        if (sizeChanged) updateKeyboardSize()
         updatePreeditPosition(rect)
-        floatingChrome.positionTo(rect, width, height)
+        floatingChrome.positionTo(rect)
         service.requestInsetsUpdate()
     }
 
@@ -664,15 +591,11 @@ class InputView(
 
     private fun updateFloatingEnvironment(restore: Boolean) {
         if (width <= 0 || height <= 0) return
-        floatingController.updateEnvironment(
-            calculateFloatingArea(),
-            portraitKeyboardAspectRatio(),
-            restore
-        )
-        if (floatingController.isFloating) {
-            // When floating mode was enabled before the view got a size, apply it now.
-            applyFloatingGeometry(floatingController.geometry)
-        }
+        val area = calculateFloatingArea()
+        if (restore || area != floatingController.availableBounds()) floatingFling.stop()
+        val wasSupported = floatingController.canFloat
+        floatingController.updateEnvironment(area, portraitKeyboardAspectRatio(), restore)
+        if (wasSupported != floatingController.canFloat) updateFloatingKeyboardAction()
     }
 
     /**
@@ -694,14 +617,12 @@ class InputView(
                 height - max(margin, safe.bottom + margin)
             )
         }
-        // reserve room to draw the corner brackets around the card
-        area.inset(floatingChrome.frameMargin, floatingChrome.frameMargin)
-        if (area.width() < dp(160) || area.height() < dp(160)) {
-            // extremely small window / bad insets: fall back to the whole content view
-            area.set(margin, margin, width - margin, height - margin)
-        }
-        if (area.right <= area.left) area.right = area.left
-        if (area.bottom <= area.top) area.bottom = area.top
+        // Sacrifice decorative margins before reducing the space for keys.
+        val frame = floatingChrome.frameMargin
+        area.inset(
+            ((area.width() - floatingController.minWidthPx) / 2).coerceIn(0, frame),
+            ((area.height() - floatingController.minHeightPx) / 2).coerceIn(0, frame)
+        )
         return area
     }
 
@@ -780,7 +701,6 @@ class InputView(
             // so defer geometry application to after this traversal.
             post {
                 updateFloatingEnvironment(restore = true)
-                applyFloatingGeometry(floatingController.geometry)
             }
         }
     }
@@ -853,7 +773,7 @@ class InputView(
     override fun onDetachedFromWindow() {
         advancedPrefs.unregisterOnChangeListener(onKeyboardSizeChangeListener)
         keyboardPrefs.unregisterOnChangeListener(onKeyboardSizeChangeListener)
-        stopFloatingFling()
+        floatingFling.stop()
         popup.onVisibleBoundsChanged = null
         // clear DynamicScope, implies that InputView should not be attached again after detached.
         scope.clear()

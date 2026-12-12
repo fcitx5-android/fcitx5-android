@@ -21,7 +21,9 @@ import kotlin.math.roundToInt
  * All coordinates are relative to the IME window (which is fullscreen).
  */
 internal class FloatingKeyboardController(
-    private val context: Context,
+    context: Context,
+    barHeightDp: Int,
+    footerHeightDp: Int,
     private val prefs: AppPrefs.Internal,
     private val onModeChanged: (floating: Boolean) -> Unit,
     private val onGeometryChanged: (Rect) -> Unit
@@ -30,12 +32,15 @@ internal class FloatingKeyboardController(
     companion object {
         private const val DEFAULT_WIDTH_PERCENT = 50
         private const val MAX_HEIGHT_FRACTION = 0.82f
-        private const val MIN_WIDTH_DP = 240
-        private const val MIN_HEIGHT_DP = 168
+        // Ten keys across and four rows with space for secondary labels.
+        private const val MIN_WIDTH_DP = 10 * 30
+        private const val MIN_ROWS_HEIGHT_DP = 4 * 38
     }
 
-    private val minWidthPx = context.dp(MIN_WIDTH_DP)
-    private val minHeightPx = context.dp(MIN_HEIGHT_DP)
+    val minWidthPx = context.dp(MIN_WIDTH_DP)
+    val minHeightPx = context.dp(barHeightDp) + context.dp(footerHeightDp) + context.dp(MIN_ROWS_HEIGHT_DP)
+    val canFloat: Boolean
+        get() = isLandscape && available.width() >= minWidthPx && available.height() >= minHeightPx
 
     private val available = Rect()
     private var portraitAspect = 1.5f
@@ -76,8 +81,15 @@ internal class FloatingKeyboardController(
         val changed = available != area
         available.set(area)
         portraitAspect = aspect.takeIf { it.isFinite() && it > 0f } ?: 1.5f
-        if (!isFloating) return
-        if (available.isEmpty) return
+        // Temporary docking must not erase the user's landscape preference.
+        if (!canFloat) {
+            setFloating(false, persist = false)
+            return
+        }
+        if (!isFloating) {
+            if (isEnabledByUser) setFloating(true, persist = false)
+            return
+        }
         if (restore || !initialized) {
             restoreGeometry()
         } else if (changed) {
@@ -96,8 +108,6 @@ internal class FloatingKeyboardController(
             // Portrait always uses the normal docked layout, but the user's landscape
             // preference is preserved so that rotating back restores floating mode.
             if (isFloating) setFloating(false, persist = false)
-        } else if (prefs.floatingKeyboardEnabled.getValue()) {
-            setFloating(true, persist = false)
         }
     }
 
@@ -111,7 +121,7 @@ internal class FloatingKeyboardController(
 
     fun setFloating(floating: Boolean, persist: Boolean) {
         if (isFloating == floating) return
-        if (floating && !isLandscape) return
+        if (floating && !canFloat) return
         isFloating = floating
         initialized = false
         if (persist && isLandscape) {
@@ -203,12 +213,15 @@ internal class FloatingKeyboardController(
             dragStartGeometry.left + dx,
             dragStartGeometry.top + dy
         )
-        geometry.offsetTo(pos.x, pos.y)
-        notifyGeometryChanged()
+        moveToRaw(pos.x, pos.y)
     }
 
     fun endDrag() {
-        if (!isFloating) return
+        if (!isFloating || available.isEmpty || geometry.isEmpty) return
+        val pos = FloatingKeyboardGeometry.clampPosition(
+            available.toBounds(), SizeI(geometry.width(), geometry.height()), geometry.left, geometry.top
+        )
+        moveToRaw(pos.x, pos.y)
         persistPosition()
     }
 
@@ -254,7 +267,7 @@ internal class FloatingKeyboardController(
     }
 
     fun endResize() {
-        if (!isFloating) return
+        if (!isFloating || geometry == resizeStartGeometry) return
         val bounds = available.toBounds()
         prefs.floatingKeyboardWidthPercent.setValue(
             FloatingKeyboardGeometry.widthPercent(bounds, geometry.width())
