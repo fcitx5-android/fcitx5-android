@@ -321,4 +321,9 @@
     <string name="keyboard_height_percent_base">Keyboard height percent base</string>
     <string name="display_metrics">Display metrics (Resources.getDisplayMetrics)</string>
     <string name="real_size">Real size (Display.getRealSize)</string>
+    <string name="float_keyboard">Float keyboard</string>
+    <string name="dock_keyboard">Dock keyboard</string>
+    <string name="drag_floating_keyboard">Drag floating keyboard, double tap to dock</string>
+    <string name="resize_floating_keyboard">Resize floating keyboard</string>
+    <string name="reset_floating_keyboard">Reset</string>
 </resources>

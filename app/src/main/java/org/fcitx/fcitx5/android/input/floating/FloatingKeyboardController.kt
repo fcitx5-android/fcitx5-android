@@ -1,0 +1,288 @@
+/*
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-FileCopyrightText: Copyright 2026 Fcitx5 for Android Contributors
+ */
+package org.fcitx.fcitx5.android.input.floating
+
+import android.content.Context
+import android.graphics.Rect
+import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import splitties.dimensions.dp
+import kotlin.math.roundToInt
+
+/**
+ * Owns the floating keyboard mode and geometry.
+ *
+ * This class intentionally knows nothing about the views that make up the keyboard: it only
+ * calculates the keyboard rectangle, interprets drag/resize gestures and persists relative
+ * coordinates. [org.fcitx.fcitx5.android.input.InputView] is responsible for applying the
+ * geometry to the actual views and for updating the IME insets.
+ *
+ * All coordinates are relative to the IME window (which is fullscreen).
+ */
+internal class FloatingKeyboardController(
+    private val context: Context,
+    private val prefs: AppPrefs.Internal,
+    private val onModeChanged: (floating: Boolean) -> Unit,
+    private val onGeometryChanged: (Rect) -> Unit
+) {
+
+    companion object {
+        private const val DEFAULT_WIDTH_PERCENT = 50
+        private const val MAX_HEIGHT_FRACTION = 0.82f
+        private const val MIN_WIDTH_DP = 240
+        private const val MIN_HEIGHT_DP = 168
+    }
+
+    private val minWidthPx = context.dp(MIN_WIDTH_DP)
+    private val minHeightPx = context.dp(MIN_HEIGHT_DP)
+
+    private val available = Rect()
+    private var portraitAspect = 1.5f
+
+    /**
+     * Whether the current orientation is landscape. Floating mode is landscape only for now.
+     */
+    var isLandscape = false
+        private set
+
+    var isFloating = false
+        private set
+
+    val geometry = Rect()
+
+    private var initialized = false
+
+    private var dragStartX = 0f
+    private var dragStartY = 0f
+    private val dragStartGeometry = Rect()
+
+    private var resizeStartX = 0f
+    private var resizeStartY = 0f
+    private val resizeStartGeometry = Rect()
+
+    val isEnabledByUser: Boolean
+        get() = prefs.floatingKeyboardEnabled.getValue()
+
+    /**
+     * Update the area in which the keyboard can be placed.
+     *
+     * @param area The rectangle that the floating keyboard (including its handles) must fit in.
+     * @param aspect Width / height ratio of the portrait keyboard.
+     * @param restore Whether to restore the size/position from preferences. This should be `true`
+     * when the host view size or orientation changed, and `false` when only the insets changed.
+     */
+    fun updateEnvironment(area: Rect, aspect: Float, restore: Boolean) {
+        val changed = available != area
+        available.set(area)
+        portraitAspect = aspect.takeIf { it.isFinite() && it > 0f } ?: 1.5f
+        if (!isFloating) return
+        if (available.isEmpty) return
+        if (restore || !initialized) {
+            restoreGeometry()
+        } else if (changed) {
+            // keep the current keyboard on screen when the available area shrinks/grows
+            clampCurrentGeometry()
+        }
+    }
+
+    /**
+     * Call this when the configuration (orientation) changes.
+     */
+    fun onOrientationChanged(landscape: Boolean) {
+        if (isLandscape == landscape) return
+        isLandscape = landscape
+        if (!landscape) {
+            // Portrait always uses the normal docked layout, but the user's landscape
+            // preference is preserved so that rotating back restores floating mode.
+            if (isFloating) setFloating(false, persist = false)
+        } else if (prefs.floatingKeyboardEnabled.getValue()) {
+            setFloating(true, persist = false)
+        }
+    }
+
+    /**
+     * Toggle floating mode. Has no effect in portrait.
+     */
+    fun toggle() {
+        if (!isLandscape) return
+        setFloating(!isFloating, persist = true)
+    }
+
+    fun setFloating(floating: Boolean, persist: Boolean) {
+        if (isFloating == floating) return
+        if (floating && !isLandscape) return
+        isFloating = floating
+        initialized = false
+        if (persist && isLandscape) {
+            prefs.floatingKeyboardEnabled.setValue(floating)
+        }
+        onModeChanged(floating)
+        if (floating) {
+            if (!available.isEmpty) restoreGeometry()
+        }
+    }
+
+    private fun restoreGeometry() {
+        if (available.isEmpty) return
+        val widthPercent = prefs.floatingKeyboardWidthPercent.getValue()
+            .coerceIn(1, 100)
+        val heightPercent = prefs.floatingKeyboardHeightPercent.getValue()
+            .coerceIn(0, 100)
+        val size = FloatingKeyboardGeometry.sizeFor(
+            available.toBounds(),
+            widthPercent,
+            heightPercent,
+            portraitAspect,
+            minWidthPx,
+            minHeightPx,
+            MAX_HEIGHT_FRACTION
+        )
+        if (size.width <= 0 || size.height <= 0) return
+        val pos = FloatingKeyboardGeometry.positionFor(
+            available.toBounds(),
+            size,
+            prefs.floatingKeyboardXRatio.getValue(),
+            prefs.floatingKeyboardYRatio.getValue()
+        )
+        geometry.set(pos.x, pos.y, pos.x + size.width, pos.y + size.height)
+        initialized = true
+        notifyGeometryChanged()
+    }
+
+    private fun clampCurrentGeometry() {
+        val bounds = available.toBounds()
+        val size = FloatingKeyboardGeometry.sizeFor(
+            bounds,
+            FloatingKeyboardGeometry.widthPercent(bounds, geometry.width())
+                .coerceIn(1, 100),
+            FloatingKeyboardGeometry.heightPercent(bounds, geometry.height())
+                .coerceIn(1, 100),
+            portraitAspect,
+            minWidthPx,
+            minHeightPx,
+            MAX_HEIGHT_FRACTION
+        )
+        val pos = FloatingKeyboardGeometry.clampPosition(
+            available.toBounds(),
+            size,
+            geometry.left,
+            geometry.top
+        )
+        geometry.set(pos.x, pos.y, pos.x + size.width, pos.y + size.height)
+        notifyGeometryChanged()
+    }
+
+    /**
+     * Recalculate the geometry using the current preferences. Called when keyboard size
+     * preferences change.
+     */
+    fun refreshFromPreferences() {
+        if (!isFloating || available.isEmpty) return
+        restoreGeometry()
+    }
+
+    private fun notifyGeometryChanged() {
+        onGeometryChanged(geometry)
+    }
+
+    fun beginDrag(rawX: Float, rawY: Float) {
+        if (!isFloating) return
+        dragStartX = rawX
+        dragStartY = rawY
+        dragStartGeometry.set(geometry)
+    }
+
+    fun drag(rawX: Float, rawY: Float) {
+        if (!isFloating) return
+        val dx = (rawX - dragStartX).roundToInt()
+        val dy = (rawY - dragStartY).roundToInt()
+        val pos = FloatingKeyboardGeometry.clampPosition(
+            available.toBounds(),
+            SizeI(geometry.width(), geometry.height()),
+            dragStartGeometry.left + dx,
+            dragStartGeometry.top + dy
+        )
+        geometry.offsetTo(pos.x, pos.y)
+        notifyGeometryChanged()
+    }
+
+    fun endDrag() {
+        if (!isFloating) return
+        persistPosition()
+    }
+
+    fun beginResize(corner: Corner, rawX: Float, rawY: Float) {
+        if (!isFloating) return
+        resizeStartX = rawX
+        resizeStartY = rawY
+        resizeStartGeometry.set(geometry)
+    }
+
+    fun resize(corner: Corner, rawX: Float, rawY: Float) {
+        if (!isFloating) return
+        val bounds = FloatingKeyboardGeometry.resizedBounds(
+            available.toBounds(),
+            Bounds(
+                resizeStartGeometry.left, resizeStartGeometry.top,
+                resizeStartGeometry.right, resizeStartGeometry.bottom
+            ),
+            corner,
+            (rawX - resizeStartX).roundToInt(),
+            (rawY - resizeStartY).roundToInt(),
+            minWidthPx,
+            minHeightPx
+        )
+        geometry.set(bounds.left, bounds.top, bounds.right, bounds.bottom)
+        notifyGeometryChanged()
+    }
+
+    fun endResize() {
+        if (!isFloating) return
+        val bounds = available.toBounds()
+        prefs.floatingKeyboardWidthPercent.setValue(
+            FloatingKeyboardGeometry.widthPercent(bounds, geometry.width())
+                .coerceIn(1, 100)
+        )
+        prefs.floatingKeyboardHeightPercent.setValue(
+            FloatingKeyboardGeometry.heightPercent(bounds, geometry.height())
+                .coerceIn(1, 100)
+        )
+        persistPosition()
+    }
+
+    /** Reset the floating keyboard to its default size and position. */
+    fun reset() {
+        if (!isFloating || available.isEmpty) return
+        val bounds = available.toBounds()
+        val size = FloatingKeyboardGeometry.sizeFor(
+            bounds,
+            DEFAULT_WIDTH_PERCENT,
+            0,
+            portraitAspect,
+            minWidthPx,
+            minHeightPx,
+            MAX_HEIGHT_FRACTION
+        )
+        val pos = FloatingKeyboardGeometry.positionFor(bounds, size, 0.5f, 1f)
+        prefs.floatingKeyboardWidthPercent.setValue(DEFAULT_WIDTH_PERCENT)
+        prefs.floatingKeyboardHeightPercent.setValue(0)
+        prefs.floatingKeyboardXRatio.setValue(0.5f)
+        prefs.floatingKeyboardYRatio.setValue(1f)
+        geometry.set(pos.x, pos.y, pos.x + size.width, pos.y + size.height)
+        notifyGeometryChanged()
+    }
+
+    private fun persistPosition() {
+        val bounds = available.toBounds()
+        val size = SizeI(geometry.width(), geometry.height())
+        prefs.floatingKeyboardXRatio.setValue(
+            FloatingKeyboardGeometry.xRatio(bounds, size, geometry.left)
+        )
+        prefs.floatingKeyboardYRatio.setValue(
+            FloatingKeyboardGeometry.yRatio(bounds, size, geometry.top)
+        )
+    }
+
+    private fun Rect.toBounds() = Bounds(left, top, right, bottom)
+}

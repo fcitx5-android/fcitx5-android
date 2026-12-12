@@ -321,4 +321,9 @@
     <string name="keyboard_height_percent_base">键盘高度百分比</string>
     <string name="display_metrics">显示指标 (Resources.getDisplayMetrics)</string>
     <string name="real_size">真实尺寸 (Display.getRealSize)</string>
+    <string name="float_keyboard">悬浮键盘</string>
+    <string name="dock_keyboard">停靠键盘</string>
+    <string name="drag_floating_keyboard">拖动悬浮键盘，双击回到底部</string>
+    <string name="resize_floating_keyboard">调整悬浮键盘大小</string>
+    <string name="reset_floating_keyboard">重置</string>
 </resources>

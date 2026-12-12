@@ -36,6 +36,24 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val pid = int("pid", 0)
         val editorInfoInspector = bool("editor_info_inspector", false)
         val needNotifications = bool("need_notifications", true)
+
+        /**
+         * Floating keyboard state.
+         *
+         * Floating mode is only available in landscape orientation. These preferences are
+         * intentionally kept in [Internal] because they are runtime state rather than
+         * settings that users need to configure manually.
+         */
+        val floatingKeyboardEnabled = bool("floating_keyboard_enabled", false)
+        val floatingKeyboardXRatio = float("floating_keyboard_x_ratio", 0.5f)
+        val floatingKeyboardYRatio = float("floating_keyboard_y_ratio", 1f)
+        val floatingKeyboardWidthPercent = int("floating_keyboard_width_percent", 50)
+
+        /**
+         * Height of the floating keyboard as a percentage of the movable area, or `0` to derive
+         * it from the portrait keyboard aspect ratio.
+         */
+        val floatingKeyboardHeightPercent = int("floating_keyboard_height_percent", 0)
     }
 
     inner class Advanced : ManagedPreferenceCategory(R.string.advanced, sharedPreferences) {

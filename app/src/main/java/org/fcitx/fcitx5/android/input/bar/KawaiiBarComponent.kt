@@ -545,4 +545,31 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         evalIdleUiState()
     }
 
+    /**
+     * Update the floating keyboard action in the toolbar.
+     *
+     * @param supported Whether floating mode is available in the current orientation.
+     * @param active Whether the keyboard is currently floating.
+     * @param onClick Invoked when the user taps the action.
+     */
+    fun setFloatingKeyboardAction(
+        supported: Boolean,
+        active: Boolean,
+        onClick: () -> Unit
+    ) {
+        idleUi.buttonsUi.floatingKeyboardButton.apply {
+            visibility = if (supported) View.VISIBLE else View.GONE
+            if (supported) {
+                setOnClickListener { onClick() }
+                if (active) {
+                    setIcon(R.drawable.ic_baseline_keyboard_24)
+                    contentDescription = context.getString(R.string.dock_keyboard)
+                } else {
+                    setIcon(R.drawable.ic_baseline_floating_keyboard_24)
+                    contentDescription = context.getString(R.string.float_keyboard)
+                }
+            }
+        }
+    }
+
 }

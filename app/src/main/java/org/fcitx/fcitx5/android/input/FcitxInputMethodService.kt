@@ -557,6 +557,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         if (diff and f != diff) {
             super.onConfigurationChanged(newConfig)
         }
+        // Views normally receive configuration changes from the framework, but InputView is not
+        // always attached when the orientation changes; keep floating mode state in sync.
+        inputView?.onConfigurationChanged(newConfig)
         lastKnownConfig = newConfig
     }
 
@@ -599,6 +602,12 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     override fun onComputeInsets(outInsets: Insets) {
         if (inputDeviceMgr.isVirtualKeyboard) {
+            // Floating keyboard: let InputView compute the real touchable region. The host app
+            // must not be resized/compressed, so the content insets cover nothing at all.
+            if (inputView?.computeFloatingInsets(outInsets) == true) {
+                outInsets.contentTopInsets = decorView.height
+                return
+            }
             inputView?.keyboardView?.getLocationInWindow(inputViewLocation)
             outInsets.apply {
                 contentTopInsets = inputViewLocation[1]
@@ -614,6 +623,14 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 touchableInsets = Insets.TOUCHABLE_INSETS_VISIBLE
             }
         }
+    }
+
+    /**
+     * Request a new window traversal so that the system recomputes IME insets after the
+     * floating keyboard was moved/resized or a popup appeared.
+     */
+    internal fun requestInsetsUpdate() {
+        window?.window?.decorView?.requestLayout()
     }
 
     // always show InputView since we delegate CandidatesView's visibility to it

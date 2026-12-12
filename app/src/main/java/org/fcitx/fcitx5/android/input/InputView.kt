@@ -8,14 +8,22 @@ package org.fcitx.fcitx5.android.input
 import android.annotation.SuppressLint
 import android.content.res.Configuration
 import android.graphics.Point
+import android.graphics.Rect
+import android.graphics.Region
+import android.graphics.drawable.GradientDrawable
+import android.inputmethodservice.InputMethodService.Insets
 import android.os.Build
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.ImageView
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
+import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.core.FcitxEvent
@@ -31,6 +39,8 @@ import org.fcitx.fcitx5.android.input.broadcast.PreeditEmptyStateComponent
 import org.fcitx.fcitx5.android.input.broadcast.PunctuationComponent
 import org.fcitx.fcitx5.android.input.broadcast.ReturnKeyDrawableComponent
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateComponent
+import org.fcitx.fcitx5.android.input.floating.FloatingKeyboardChrome
+import org.fcitx.fcitx5.android.input.floating.FloatingKeyboardController
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardHeightPercentBase.DisplayMetrics
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardHeightPercentBase.RealSize
@@ -66,6 +76,8 @@ import splitties.views.dsl.core.view
 import splitties.views.dsl.core.wrapContent
 import splitties.views.imageDrawable
 import timber.log.Timber
+import kotlin.math.max
+import kotlin.math.min
 
 @SuppressLint("ViewConstructor")
 class InputView(
@@ -142,7 +154,37 @@ class InputView(
     private val keyboardBottomPaddingLandscape = keyboardPrefs.keyboardBottomPaddingLandscape
 
     private val advancedPrefs = AppPrefs.getInstance().advanced
+    private val internalPrefs = AppPrefs.getInstance().internal
     private val keyboardHeightPercentBase = advancedPrefs.keyboardHeightPercentBase
+
+    private val floatingController = FloatingKeyboardController(
+        context,
+        internalPrefs,
+        onModeChanged = { floating -> onFloatingKeyboardModeChanged(floating) },
+        onGeometryChanged = { geometry -> applyFloatingGeometry(geometry) }
+    )
+
+    private val floatingChrome = FloatingKeyboardChrome(
+        context,
+        theme,
+        onDock = { floatingController.setFloating(false, persist = true) },
+        onReset = { floatingController.reset() },
+        dragListener = object : FloatingKeyboardChrome.Listener {
+            override fun onStart(rawX: Float, rawY: Float) {
+                popup.dismissAll()
+                floatingController.beginDrag(rawX, rawY)
+            }
+
+            override fun onMove(rawX: Float, rawY: Float) = floatingController.drag(rawX, rawY)
+            override fun onEnd() = floatingController.endDrag()
+        },
+        frameStart = { corner, rawX, rawY ->
+            popup.dismissAll()
+            floatingController.beginResize(corner, rawX, rawY)
+        },
+        frameMove = { corner, rawX, rawY -> floatingController.resize(corner, rawX, rawY) },
+        frameEnd = { floatingController.endResize() }
+    )
 
     private val keyboardSizePrefs = listOf(
         keyboardHeightPercent,
@@ -197,6 +239,9 @@ class InputView(
     @Keep
     private val onKeyboardSizeChangeListener = ManagedPreferenceProvider.OnChangeListener { key ->
         if (keyboardSizePrefs.any { it.key == key }) {
+            if (floatingController.isFloating) {
+                updateFloatingEnvironment(restore = true)
+            }
             updateKeyboardSize()
         }
     }
@@ -275,17 +320,46 @@ class InputView(
             centerVertically()
             centerHorizontally()
         })
+        add(floatingChrome.root, lParams(matchParent, matchParent) {
+            centerVertically()
+            centerHorizontally()
+        })
 
         keyboardPrefs.registerOnChangeListener(onKeyboardSizeChangeListener)
         advancedPrefs.registerOnChangeListener(onKeyboardSizeChangeListener)
+
+        setupFloatingKeyboard()
     }
 
+    private var navbarBottomInset = 0
+
     private fun updateKeyboardSize() {
-        windowManager.view.updateLayoutParams {
-            height = keyboardHeightPx
-        }
-        bottomPaddingSpace.updateLayoutParams {
-            height = keyboardBottomPaddingPx
+        if (floatingController.isFloating) {
+            val rect = floatingController.geometry
+            val footerHeight = dp(FloatingKeyboardChrome.FOOTER_HEIGHT_DP)
+            val innerHeight = if (rect.height() > 0) {
+                (rect.height() - dp(KawaiiBarComponent.HEIGHT) - footerHeight)
+                    .coerceAtLeast(dp(80))
+            } else {
+                keyboardHeightPx
+            }
+            windowManager.view.updateLayoutParams {
+                height = innerHeight
+            }
+            // Reserve the footer inside the card for the drag handle and the reset button.
+            // The navigation bar offset is accounted for by the floating area instead.
+            bottomPaddingSpace.updateLayoutParams<LayoutParams> {
+                height = footerHeight
+                bottomMargin = 0
+            }
+        } else {
+            windowManager.view.updateLayoutParams {
+                height = keyboardHeightPx
+            }
+            bottomPaddingSpace.updateLayoutParams<LayoutParams> {
+                height = keyboardBottomPaddingPx
+                bottomMargin = navbarBottomInset
+            }
         }
         val sidePadding = keyboardSidePaddingPx
         if (sidePadding == 0) {
@@ -319,10 +393,284 @@ class InputView(
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        navbarBottomInset = getNavBarBottomInset(insets)
         bottomPaddingSpace.updateLayoutParams<LayoutParams> {
-            bottomMargin = getNavBarBottomInset(insets)
+            bottomMargin = if (floatingController.isFloating) 0 else navbarBottomInset
+        }
+        if (floatingController.isFloating) {
+            updateFloatingEnvironment(restore = false)
         }
         return insets
+    }
+
+    private fun setupFloatingKeyboard() {
+        floatingChrome.visible = false
+        // Keep the chrome aligned with the keyboard card even when the geometry passed to
+        // applyFloatingGeometry and the final layout differ (e.g. due to a deferred layout pass).
+        keyboardView.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+            if (floatingController.isFloating) {
+                val location = IntArray(2)
+                view.getLocationInWindow(location)
+                val left = location[0]
+                val top = location[1]
+                floatingChrome.positionTo(
+                    Rect(left, top, left + view.width, top + view.height),
+                    width,
+                    height
+                )
+            }
+        }
+        popup.onVisibleBoundsChanged = {
+            if (floatingController.isFloating) {
+                service.requestInsetsUpdate()
+            }
+        }
+        // preedit height changes (eg. auxiliary text appears) move the touchable region
+        preedit.ui.root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (floatingController.isFloating) {
+                updatePreeditPosition(floatingController.geometry)
+                service.requestInsetsUpdate()
+            }
+        }
+        floatingController.onOrientationChanged(isLandscape())
+        updateFloatingKeyboardAction()
+    }
+
+    private fun isLandscape() =
+        resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    private fun updateFloatingKeyboardAction() {
+        kawaiiBar.setFloatingKeyboardAction(
+            supported = isLandscape(),
+            active = floatingController.isFloating,
+            onClick = { floatingController.toggle() }
+        )
+    }
+
+    private fun onFloatingKeyboardModeChanged(floating: Boolean) {
+        popup.dismissAll()
+        if (floating) {
+            prepareFloatingKeyboardView()
+            floatingChrome.visible = true
+        } else {
+            restoreDockedKeyboardView()
+            floatingChrome.visible = false
+        }
+        updateKeyboardSize()
+        updateFloatingKeyboardAction()
+        service.requestInsetsUpdate()
+    }
+
+    private fun prepareFloatingKeyboardView() {
+        keyboardView.background = GradientDrawable().apply {
+            cornerRadius = dp(FloatingKeyboardChrome.CARD_CORNER_RADIUS_DP).toFloat()
+            setColor(theme.keyboardColor)
+            setStroke(dp(1), theme.dividerColor)
+        }
+        keyboardView.clipToOutline = true
+        keyboardView.elevation = dp(6).toFloat()
+    }
+
+    private fun restoreDockedKeyboardView() {
+        keyboardView.background = null
+        keyboardView.clipToOutline = false
+        keyboardView.elevation = 0f
+        keyboardView.updateLayoutParams<ConstraintLayout.LayoutParams> {
+            leftToLeft = ConstraintLayout.LayoutParams.UNSET
+            topToTop = ConstraintLayout.LayoutParams.UNSET
+            leftMargin = 0
+            topMargin = 0
+            startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+            endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+            horizontalBias = 0.5f
+            bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+            width = ViewGroup.LayoutParams.MATCH_PARENT
+            height = ViewGroup.LayoutParams.WRAP_CONTENT
+        }
+        restorePreeditPosition()
+        keyboardView.requestLayout()
+    }
+
+    private fun applyFloatingGeometry(rect: Rect) {
+        if (!floatingController.isFloating || rect.isEmpty) return
+        keyboardView.updateLayoutParams<ConstraintLayout.LayoutParams> {
+            leftToLeft = ConstraintLayout.LayoutParams.PARENT_ID
+            topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+            startToStart = ConstraintLayout.LayoutParams.UNSET
+            endToEnd = ConstraintLayout.LayoutParams.UNSET
+            bottomToBottom = ConstraintLayout.LayoutParams.UNSET
+            topToBottom = ConstraintLayout.LayoutParams.UNSET
+            bottomToTop = ConstraintLayout.LayoutParams.UNSET
+            leftMargin = rect.left
+            topMargin = rect.top
+            width = rect.width()
+            height = rect.height()
+        }
+        keyboardView.requestLayout()
+        updateKeyboardSize()
+        updatePreeditPosition(rect)
+        floatingChrome.positionTo(rect, width, height)
+        service.requestInsetsUpdate()
+    }
+
+    private fun updatePreeditPosition(rect: Rect) {
+        if (!floatingController.isFloating || rect.isEmpty) return
+        val root = preedit.ui.root
+        val targetTop = (rect.top - root.height).coerceAtLeast(0)
+        val lp = root.layoutParams as? ConstraintLayout.LayoutParams ?: return
+        if (lp.leftMargin == rect.left && lp.topMargin == targetTop && lp.width == rect.width()) {
+            return
+        }
+        root.updateLayoutParams<ConstraintLayout.LayoutParams> {
+            leftToLeft = ConstraintLayout.LayoutParams.PARENT_ID
+            topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+            startToStart = ConstraintLayout.LayoutParams.UNSET
+            endToEnd = ConstraintLayout.LayoutParams.UNSET
+            bottomToTop = ConstraintLayout.LayoutParams.UNSET
+            leftMargin = rect.left
+            topMargin = targetTop
+            width = rect.width()
+            height = ViewGroup.LayoutParams.WRAP_CONTENT
+        }
+    }
+
+    private fun restorePreeditPosition() {
+        preedit.ui.root.updateLayoutParams<ConstraintLayout.LayoutParams> {
+            leftToLeft = ConstraintLayout.LayoutParams.UNSET
+            topToTop = ConstraintLayout.LayoutParams.UNSET
+            leftMargin = 0
+            topMargin = 0
+            bottomToTop = keyboardView.id
+            startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+            endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+            horizontalBias = 0.5f
+            width = ViewGroup.LayoutParams.MATCH_PARENT
+            height = ViewGroup.LayoutParams.WRAP_CONTENT
+        }
+    }
+
+    private fun updateFloatingEnvironment(restore: Boolean) {
+        if (width <= 0 || height <= 0) return
+        floatingController.updateEnvironment(
+            calculateFloatingArea(),
+            portraitKeyboardAspectRatio(),
+            restore
+        )
+        if (floatingController.isFloating) {
+            // When floating mode was enabled before the view got a size, apply it now.
+            applyFloatingGeometry(floatingController.geometry)
+        }
+    }
+
+    /**
+     * Area in window coordinates where the floating keyboard may be placed. Handles that live
+     * outside of the keyboard card are reserved here as well.
+     */
+    private fun calculateFloatingArea(): Rect {
+        val margin = dp(6)
+        val area = Rect(margin, margin, width - margin, height - margin)
+        ViewCompat.getRootWindowInsets(this)?.let { insets ->
+            val required = WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.mandatorySystemGestures()
+            val safe = insets.getInsets(required)
+            area.set(
+                max(margin, safe.left + margin),
+                max(margin, safe.top + margin),
+                width - max(margin, safe.right + margin),
+                height - max(margin, safe.bottom + margin)
+            )
+        }
+        // reserve room to draw the corner brackets around the card
+        area.inset(floatingChrome.frameMargin, floatingChrome.frameMargin)
+        if (area.width() < dp(160) || area.height() < dp(160)) {
+            // extremely small window / bad insets: fall back to the whole content view
+            area.set(margin, margin, width - margin, height - margin)
+        }
+        if (area.right <= area.left) area.right = area.left
+        if (area.bottom <= area.top) area.bottom = area.top
+        return area
+    }
+
+    /**
+     * Width / height ratio of the keyboard as it appears in portrait orientation.
+     */
+    private fun portraitKeyboardAspectRatio(): Float {
+        val (screenWidth, screenHeight) = when (keyboardHeightPercentBase.getValue()) {
+            DisplayMetrics -> resources.displayMetrics.let { it.widthPixels to it.heightPixels }
+            RealSize -> Point().also {
+                @Suppress("DEPRECATION")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    context.display
+                } else {
+                    context.windowManager.defaultDisplay
+                }.getRealSize(it)
+            }.let { it.x to it.y }
+        }
+        val longSide = max(screenWidth, screenHeight).toFloat()
+        val shortSide = min(screenWidth, screenHeight).toFloat()
+        val percent = keyboardHeightPercent.getValue()
+            .coerceIn(10, 90) / 100f
+        val portraitKeyboardHeight = longSide * percent
+        if (portraitKeyboardHeight <= 0f) return 1.5f
+        return (shortSide / portraitKeyboardHeight).coerceIn(0.8f, 4f)
+    }
+
+    /**
+     * Compute the IME insets for floating mode.
+     *
+     * @return `false` when the keyboard is docked, in which case the service falls back to its
+     * original (docked) inset calculation.
+     */
+    fun computeFloatingInsets(outInsets: Insets): Boolean {
+        if (!floatingController.isFloating) return false
+        val region = Region()
+        addViewBounds(keyboardView, region)
+        addViewBounds(preedit.ui.root, region)
+        addViewBounds(floatingChrome.dragHandle, region)
+        addViewBounds(floatingChrome.resetButton, region)
+        floatingChrome.resizeFrame.collectTouchBounds(region)
+        popup.collectVisibleBounds(region)
+        if (region.isEmpty) {
+            // Never advertise an empty touchable region: it would make the window non-interactive.
+            region.set(0, 0, 1, 1)
+        }
+        // Tell the host app that nothing is covered: the floating keyboard may be moved at any
+        // time, so the app must keep its full layout.
+        outInsets.visibleTopInsets = height
+        outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
+        outInsets.touchableRegion.set(region)
+        return true
+    }
+
+    private val locationInWindow = intArrayOf(0, 0)
+
+    private fun addViewBounds(view: View, out: Region) {
+        if (view.visibility != View.VISIBLE || view.width <= 0 || view.height <= 0) return
+        view.getLocationInWindow(locationInWindow)
+        val left = locationInWindow[0]
+        val top = locationInWindow[1]
+        out.op(Rect(left, top, left + view.width, top + view.height), Region.Op.UNION)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0 && h > 0) {
+            // Applying layout params during our own layout pass would be ignored,
+            // so defer geometry application to after this traversal.
+            post {
+                updateFloatingEnvironment(restore = true)
+                applyFloatingGeometry(floatingController.geometry)
+            }
+        }
+    }
+
+    public override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val landscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        floatingController.onOrientationChanged(landscape)
+        updateFloatingKeyboardAction()
+        updateFloatingEnvironment(restore = true)
     }
 
     /**
@@ -385,6 +733,7 @@ class InputView(
     override fun onDetachedFromWindow() {
         advancedPrefs.unregisterOnChangeListener(onKeyboardSizeChangeListener)
         keyboardPrefs.unregisterOnChangeListener(onKeyboardSizeChangeListener)
+        popup.onVisibleBoundsChanged = null
         // clear DynamicScope, implies that InputView should not be attached again after detached.
         scope.clear()
         super.onDetachedFromWindow()
