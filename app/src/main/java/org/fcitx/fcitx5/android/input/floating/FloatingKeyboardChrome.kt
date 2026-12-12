@@ -243,6 +243,8 @@ internal class FloatingKeyboardChrome(
         )
         val resetWidth = resetButton.measuredWidth.coerceAtLeast(ctx.dp(56))
         resetButton.updateLayoutParams<FrameLayout.LayoutParams> {
+            width = resetWidth
+            height = resetHeight
             val left = (keyboard.right - footerSidePadding - resetWidth)
                 .coerceIn(keyboard.left, (containerWidth - resetWidth).coerceAtLeast(0))
             setPosition(left, handleTop.coerceIn(0, (containerHeight - resetHeight).coerceAtLeast(0)))
