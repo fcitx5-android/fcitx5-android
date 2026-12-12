@@ -179,7 +179,7 @@ class InputView(
         onDock = { floatingController.setFloating(false, persist = true) },
         onReset = {
             floatingFling.stop()
-            floatingController.reset()
+            floatingController.resetSize()
         },
         dragListener = object : FloatingKeyboardChrome.Listener {
             override fun onStart(rawX: Float, rawY: Float) {
@@ -508,6 +508,8 @@ class InputView(
         }
         keyboardView.clipToOutline = true
         keyboardView.elevation = dp(6).toFloat()
+        popup.floatingBounds = floatingSafeArea
+        popup.root.elevation = dp(10).toFloat()
     }
 
     private fun restoreDockedKeyboardView() {
@@ -515,6 +517,8 @@ class InputView(
         keyboardView.background = null
         keyboardView.clipToOutline = false
         keyboardView.elevation = 0f
+        popup.floatingBounds = null
+        popup.root.elevation = 0f
         keyboardView.updateLayoutParams<ConstraintLayout.LayoutParams> {
             leftToLeft = ConstraintLayout.LayoutParams.UNSET
             topToTop = ConstraintLayout.LayoutParams.UNSET
@@ -556,9 +560,29 @@ class InputView(
     private fun updatePreeditPosition(rect: Rect) {
         if (!floatingController.isFloating || rect.isEmpty) return
         val root = preedit.ui.root
-        val targetTop = (rect.top - root.height).coerceAtLeast(0)
+        val top = floatingSafeArea.top
+        val bottom = floatingSafeArea.bottom
+        // Prefer the space above the card, then below it. A tall card can leave
+        // only a side strip available for composition text.
+        val beside = rect.top - root.height < top && rect.bottom + root.height > bottom
+        val leftSpace = rect.left - floatingSafeArea.left
+        val rightSpace = floatingSafeArea.right - rect.right
+        val onLeft = leftSpace > rightSpace
+        val targetWidth = if (beside) {
+            min(rect.width(), max(leftSpace, rightSpace)).coerceAtLeast(1)
+        } else rect.width()
+        val targetLeft = when {
+            !beside -> rect.left
+            onLeft -> rect.left - targetWidth
+            else -> rect.right
+        }
+        val targetTop = when {
+            beside -> rect.top
+            rect.top - root.height >= top -> rect.top - root.height
+            else -> rect.bottom
+        }
         val lp = root.layoutParams as? ConstraintLayout.LayoutParams ?: return
-        if (lp.leftMargin == rect.left && lp.topMargin == targetTop && lp.width == rect.width()) {
+        if (lp.leftMargin == targetLeft && lp.topMargin == targetTop && lp.width == targetWidth) {
             return
         }
         root.updateLayoutParams<ConstraintLayout.LayoutParams> {
@@ -567,9 +591,9 @@ class InputView(
             startToStart = ConstraintLayout.LayoutParams.UNSET
             endToEnd = ConstraintLayout.LayoutParams.UNSET
             bottomToTop = ConstraintLayout.LayoutParams.UNSET
-            leftMargin = rect.left
+            leftMargin = targetLeft
             topMargin = targetTop
-            width = rect.width()
+            width = targetWidth
             height = ViewGroup.LayoutParams.WRAP_CONTENT
         }
     }
@@ -588,6 +612,8 @@ class InputView(
             height = ViewGroup.LayoutParams.WRAP_CONTENT
         }
     }
+
+    private val floatingSafeArea = Rect()
 
     private fun updateFloatingEnvironment(restore: Boolean) {
         if (width <= 0 || height <= 0) return
@@ -617,6 +643,7 @@ class InputView(
                 height - max(margin, safe.bottom + margin)
             )
         }
+        floatingSafeArea.set(area)
         // Sacrifice decorative margins before reducing the space for keys.
         val frame = floatingChrome.frameMargin
         area.inset(
@@ -669,7 +696,6 @@ class InputView(
             addViewBounds(preedit.ui.root, region)
             addViewBounds(floatingChrome.dragHandle, region)
             addViewBounds(floatingChrome.resetButton, region)
-            floatingChrome.resizeFrame.collectTouchBounds(region)
             popup.collectVisibleBounds(region)
         }
         if (region.isEmpty) {

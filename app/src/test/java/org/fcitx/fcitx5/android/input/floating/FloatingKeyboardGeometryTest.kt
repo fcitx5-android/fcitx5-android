@@ -185,4 +185,14 @@ class FloatingKeyboardGeometryTest {
             assertEquals(if (top) start.bottom else start.top, if (top) result.bottom else result.top)
         }
     }
+
+    @Test
+    fun resetSizeKeepsOriginUnlessNewDimensionsOverflow() {
+        val area = Bounds(10, 20, 810, 420)
+        val size = FloatingKeyboardGeometry.sizeFor(area, 50, 0, 1.6f, 300, 228, 0.82f)
+        assertEquals(SizeI(400, 250), size)
+        assertEquals(PointI(76, 80), FloatingKeyboardGeometry.clampPosition(area, size, 76, 80))
+        assertEquals(PointI(410, 80), FloatingKeyboardGeometry.clampPosition(area, size, 480, 80))
+        assertEquals(PointI(76, 170), FloatingKeyboardGeometry.clampPosition(area, size, 76, 190))
+    }
 }

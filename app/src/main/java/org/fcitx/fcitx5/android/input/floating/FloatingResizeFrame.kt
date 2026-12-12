@@ -11,12 +11,11 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Region
 import android.view.MotionEvent
 import android.view.View
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import splitties.dimensions.dp
-import kotlin.math.abs
 
 /**
  * Draws the resize brackets around the floating keyboard card.
@@ -50,7 +49,7 @@ internal class FloatingResizeFrame(
     private val gap = dp(4)
     private val arm = dp(16)
     private val strokeWidth = dp(3)
-    private val touchRadius = dp(28)
+    private val disableAnimation by AppPrefs.getInstance().advanced.disableAnimation
 
     /** How far the corner hotspot may reach into the card, next to the corner. */
     private val innerGrab = dp(10)
@@ -107,6 +106,10 @@ internal class FloatingResizeFrame(
     /** Fade the brackets in; called when a drag or resize gesture starts. */
     fun show() {
         animate().cancel()
+        if (disableAnimation) {
+            alpha = 1f
+            return
+        }
         animate()
             .alpha(1f)
             .setStartDelay(0L)
@@ -117,6 +120,10 @@ internal class FloatingResizeFrame(
     /** Fade the brackets out, optionally after [delayMs] so the new position can be seen. */
     fun hide(delayMs: Long = HIDE_DELAY_MS) {
         animate().cancel()
+        if (disableAnimation) {
+            alpha = 0f
+            return
+        }
         animate()
             .alpha(0f)
             .setDuration(HIDE_DURATION_MS)
@@ -197,22 +204,14 @@ internal class FloatingResizeFrame(
      * it, so that the footer widgets and the keys further inside keep receiving their touches.
      */
     private fun hit(corner: Corner, rect: Rect, px: Float, py: Float): Boolean {
-        val (cx, cy) = when (corner) {
-            Corner.TopLeft -> rect.left.toFloat() to rect.top.toFloat()
-            Corner.TopRight -> rect.right.toFloat() to rect.top.toFloat()
-            Corner.BottomLeft -> rect.left.toFloat() to rect.bottom.toFloat()
-            Corner.BottomRight -> rect.right.toFloat() to rect.bottom.toFloat()
+        // A hidden corner must never claim a touch outside the card.
+        if (!rect.contains(px.toInt(), py.toInt())) return false
+        return when (corner) {
+            Corner.TopLeft -> px <= rect.left + innerGrab && py <= rect.top + innerGrab
+            Corner.TopRight -> px >= rect.right - innerGrab && py <= rect.top + innerGrab
+            Corner.BottomLeft -> px <= rect.left + innerGrab && py >= rect.bottom - innerGrab
+            Corner.BottomRight -> px >= rect.right - innerGrab && py >= rect.bottom - innerGrab
         }
-        // Accept the bracket area itself, plus a small strip inside the card next to the
-        // corner, but not the card interior further away, so that footer widgets and the
-        // topmost keys keep receiving their own touches.
-        val near = when (corner) {
-            Corner.TopLeft -> px <= cx + innerGrab && py <= cy + innerGrab
-            Corner.TopRight -> px >= cx - innerGrab && py <= cy + innerGrab
-            Corner.BottomLeft -> px <= cx + innerGrab && py >= cy - innerGrab
-            Corner.BottomRight -> px >= cx - innerGrab && py >= cy - innerGrab
-        }
-        return near && abs(px - cx) <= touchRadius && abs(py - cy) <= touchRadius
     }
 
     override fun performClick(): Boolean {
@@ -249,29 +248,6 @@ internal class FloatingResizeFrame(
         return false
     }
 
-    private val windowOffset = IntArray(2)
-
-    /** Add corner hotspots in window coordinates to the IME touchable region. */
-    fun collectTouchBounds(out: Region) {
-        getLocationInWindow(windowOffset)
-        val rect = target ?: return
-        for ((corner, point) in corners(rect)) {
-            val x = point[0]
-            val y = point[1]
-            val hotspot = when (corner) {
-                Corner.TopLeft ->
-                    Rect(x - touchRadius, y - touchRadius, x + innerGrab, y + innerGrab)
-                Corner.TopRight ->
-                    Rect(x - innerGrab, y - touchRadius, x + touchRadius, y + innerGrab)
-                Corner.BottomLeft ->
-                    Rect(x - touchRadius, y - innerGrab, x + innerGrab, y + touchRadius)
-                Corner.BottomRight ->
-                    Rect(x - innerGrab, y - innerGrab, x + touchRadius, y + touchRadius)
-            }
-            hotspot.offset(windowOffset[0], windowOffset[1])
-            out.op(hotspot, Region.Op.UNION)
-        }
-    }
 }
 
 private const val IDLE_COLOR = 0xCCFFFFFF.toInt()

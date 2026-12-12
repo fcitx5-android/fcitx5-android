@@ -325,5 +325,5 @@
     <string name="dock_keyboard">停靠键盘</string>
     <string name="drag_floating_keyboard">拖动悬浮键盘，双击回到底部</string>
     <string name="resize_floating_keyboard">调整悬浮键盘大小</string>
-    <string name="reset_floating_keyboard">重置</string>
+    <string name="reset_floating_keyboard">重置键盘大小</string>
 </resources>

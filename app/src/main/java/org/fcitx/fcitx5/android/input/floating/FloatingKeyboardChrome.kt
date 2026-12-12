@@ -21,6 +21,8 @@ import android.widget.ImageView
 import androidx.core.view.updateLayoutParams
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.InputFeedbacks
+import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.utils.circlePressHighlightDrawable
 import org.fcitx.fcitx5.android.data.theme.Theme
 import splitties.dimensions.dp
 import splitties.views.dsl.core.Ui
@@ -91,9 +93,12 @@ internal class FloatingKeyboardChrome(
     private var lastTapY = 0f
     private var velocityTracker: VelocityTracker? = null
 
+    private val disableAnimation by AppPrefs.getInstance().advanced.disableAnimation
     private val rippleColor = ColorStateList.valueOf(theme.keyPressHighlightColor)
 
-    private fun footerRipple() = RippleDrawable(rippleColor, null, GradientDrawable().apply {
+    private fun footerRipple() = if (disableAnimation) {
+        circlePressHighlightDrawable(theme.keyPressHighlightColor)
+    } else RippleDrawable(rippleColor, null, GradientDrawable().apply {
         cornerRadius = footerHeight / 2f
         setColor(android.graphics.Color.WHITE)
     })
@@ -130,7 +135,7 @@ internal class FloatingKeyboardChrome(
                     listener.onEnd()
                     addVelocityMovement(event)
                     val (vx, vy) = flingVelocity()
-                    if (moved && (abs(vx) > minFlingVelocity || abs(vy) > minFlingVelocity)) {
+                    if (!disableAnimation && moved && (abs(vx) > minFlingVelocity || abs(vy) > minFlingVelocity)) {
                         // brackets stay visible until the fling settles
                         listener.onFling(vx, vy)
                     } else {

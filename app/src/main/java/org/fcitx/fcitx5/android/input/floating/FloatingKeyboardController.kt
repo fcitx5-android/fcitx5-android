@@ -280,8 +280,8 @@ internal class FloatingKeyboardController(
         persistPosition()
     }
 
-    /** Reset the floating keyboard to its default size and position. */
-    fun reset() {
+    /** Restore default dimensions, keeping the top-left corner unless the card would overflow. */
+    fun resetSize() {
         if (!isFloating || available.isEmpty) return
         val bounds = available.toBounds()
         val size = FloatingKeyboardGeometry.sizeFor(
@@ -293,12 +293,11 @@ internal class FloatingKeyboardController(
             minHeightPx,
             MAX_HEIGHT_FRACTION
         )
-        val pos = FloatingKeyboardGeometry.positionFor(bounds, size, 0.5f, 1f)
+        val pos = FloatingKeyboardGeometry.clampPosition(bounds, size, geometry.left, geometry.top)
         prefs.floatingKeyboardWidthPercent.setValue(DEFAULT_WIDTH_PERCENT)
         prefs.floatingKeyboardHeightPercent.setValue(0)
-        prefs.floatingKeyboardXRatio.setValue(0.5f)
-        prefs.floatingKeyboardYRatio.setValue(1f)
         geometry.set(pos.x, pos.y, pos.x + size.width, pos.y + size.height)
+        persistPosition()
         notifyGeometryChanged()
     }
 

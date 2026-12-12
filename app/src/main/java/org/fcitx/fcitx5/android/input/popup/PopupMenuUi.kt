@@ -55,7 +55,10 @@ class PopupMenuUi(
         calcInitialFocusedColumn(columnCount, keySize, outerBounds, triggerBounds)
 
     override val offsetX = ((triggerBounds.width() - keySize) / 2) - (keySize * focusColumn)
-    override val offsetY = ctx.dp(-52)
+    override val offsetY = maxOf(
+        outerBounds.top - triggerBounds.top,
+        ctx.dp(-52)
+    )
 
     private val columnOrder = createColumnOrder(columnCount, focusColumn)
 

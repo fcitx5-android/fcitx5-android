@@ -93,6 +93,12 @@ class PopupComponent :
 
     private val rootLocation = intArrayOf(0, 0)
     private val rootBounds: Rect = Rect()
+    var floatingBounds: Rect? = null
+
+    private fun popupBounds(): Rect {
+        val safe = floatingBounds ?: return rootBounds
+        return Rect(safe).apply { offset(rootBounds.left, rootBounds.top) }
+    }
 
     val root by lazy {
         context.frameLayout {
@@ -126,8 +132,8 @@ class PopupComponent :
         }
         popup.root.layoutParams = FrameLayout.LayoutParams(popupWidth, popupHeight).apply {
             // align popup bottom with key border bottom [^1]
-            topMargin = bounds.bottom - popupHeight - keyBottomMargin
-            leftMargin = (bounds.left + bounds.right - popupWidth) / 2
+            topMargin = maxOf(bounds.bottom - popupHeight - keyBottomMargin, popupBounds().top) - rootBounds.top
+            leftMargin = (bounds.left + bounds.right - popupWidth) / 2 - rootBounds.left
         }
         // make sure that popup.root does not have parent view before adding it under root container
         // it's wired that on some devices it would have a parent view despite it was newly created
@@ -166,7 +172,7 @@ class PopupComponent :
         val keyboardUi = PopupKeyboardUi(
             context,
             theme,
-            rootBounds,
+            popupBounds(),
             bounds,
             { dismissPopup(viewId) },
             popupRadius,
@@ -187,7 +193,7 @@ class PopupComponent :
         val menuUi = PopupMenuUi(
             context,
             theme,
-            rootBounds,
+            popupBounds(),
             bounds,
             { dismissPopup(viewId) },
             menu.items,
