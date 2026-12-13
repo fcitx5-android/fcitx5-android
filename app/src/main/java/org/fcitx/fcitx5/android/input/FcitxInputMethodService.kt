@@ -76,7 +76,6 @@ import org.fcitx.fcitx5.android.utils.styledFloat
 import org.fcitx.fcitx5.android.utils.withBatchEdit
 import splitties.bitflags.hasFlag
 import splitties.dimensions.dp
-import splitties.resources.styledColor
 import timber.log.Timber
 import kotlin.math.max
 
@@ -226,7 +225,11 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         super.onCreate()
         decorView = window.window!!.decorView
         contentView = decorView.findViewById(android.R.id.content)
-        lastKnownConfig = resources.configuration
+        /**
+         * On Android 12 or older, `resources.configuration` or `onConfigurationChanged(newConfig)`
+         * would reuse the Configuration object, causing `lastKnownConfig` to change before diff
+         */
+        lastKnownConfig = Configuration(resources.configuration)
     }
 
     private fun handleFcitxEvent(event: FcitxEvent<*>) {
@@ -557,7 +560,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         if (diff and f != diff) {
             super.onConfigurationChanged(newConfig)
         }
-        lastKnownConfig = newConfig
+        lastKnownConfig = Configuration(newConfig)
     }
 
     override fun onWindowShown() {
