@@ -89,10 +89,10 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
                             val outputStream = ctx.contentResolver.openOutputStream(uri)!!
                             UserDataManager.export(outputStream, exportTimestamp).getOrThrow()
                         }
-                    } catch (_: CancellationException) {
-                        // noop: allow coroutine cancellation
+                    } catch (e: CancellationException) {
+                        // allow coroutine cancellation
+                        throw e
                     } catch (e: Exception) {
-                        e.printStackTrace()
                         ctx.toast(e)
                     }
                 }
