@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * SPDX-FileCopyrightText: Copyright 2021-2025 Fcitx5 for Android Contributors
+ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
  */
 package org.fcitx.fcitx5.android.input.picker
 
@@ -90,6 +90,43 @@ object PickerData {
             "＜", "＞", "ー", "−", "・", "￥", "〒", "々", "仝", "〃",
             "ゝ", "ゞ", "ヽ", "ヾ"
         )
+    )
+
+    val SymbolPopup: Map<String, Array<String>> = hashMapOf(
+        //
+        // Numbers
+        //
+        "0" to arrayOf("∅", "ⁿ", "⁰"),
+        "1" to arrayOf("¹", "½", "⅓", "¼", "⅕", "⅙", "⅐", "⅛", "⅑", "⅒"),
+        "2" to arrayOf("²", "⅖", "⅔"),
+        "3" to arrayOf("³", "⅗", "¾", "⅜"),
+        "4" to arrayOf("⁴", "⅘"),
+        "5" to arrayOf("⁵", "⅝", "⅚"),
+        "6" to arrayOf("⁶"),
+        "7" to arrayOf("⁷", "⅞"),
+        "8" to arrayOf("⁸"),
+        "9" to arrayOf("⁹"),
+        //
+        // Punctuation
+        //
+        "-" to arrayOf("—", "–", "·"),
+        "?" to arrayOf("¿", "‽"),
+        "'" to arrayOf("‘", "’", "‚", "›", "‹"),
+        "!" to arrayOf("¡"),
+        "\"" to arrayOf("“", "”", "„", "»", "«"),
+        "/" to arrayOf("÷"),
+        "#" to arrayOf("№"),
+        "%" to arrayOf("‰", "℅"),
+        "^" to arrayOf("↑", "↓", "←", "→"),
+        "+" to arrayOf("±"),
+        "<" to arrayOf("≤", "«", "‹", "⟨"),
+        "=" to arrayOf("∞", "≠", "≈"),
+        ">" to arrayOf("≥", "»", "›", "⟩"),
+        "°" to arrayOf("′", "″", "‴"),
+        //
+        // Currency
+        //
+        "$" to arrayOf("¢", "€", "£", "¥", "₹", "₽", "₺", "₩", "₱", "₿"),
     )
 
     val Emoji: List<Pair<Category, Array<String>>> = listOf(
