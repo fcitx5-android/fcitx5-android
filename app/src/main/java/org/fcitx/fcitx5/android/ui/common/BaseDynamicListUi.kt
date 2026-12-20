@@ -12,6 +12,7 @@ import android.view.ViewGroup
 import android.widget.CheckBox
 import android.widget.ImageButton
 import androidx.activity.OnBackPressedDispatcher
+import androidx.annotation.CallSuper
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -118,6 +119,22 @@ abstract class BaseDynamicListUi<T>(
      */
     private var suspendUndo = false
 
+    /**
+     * Suppress the per-item undo snackbar while adding a batch of items,
+     * e.g. when importing a file with many entries.
+     */
+    private var bulkAdd = false
+
+    @CallSuper
+    override fun addItems(items: List<T>) {
+        bulkAdd = true
+        try {
+            super.addItems(items)
+        } finally {
+            bulkAdd = false
+        }
+    }
+
     init {
         initEditButton = when (mode) {
             is Mode.ChooseOne -> { _ -> visibility = View.GONE }
@@ -167,7 +184,7 @@ abstract class BaseDynamicListUi<T>(
     }
 
     private fun showSnackbar(text: String, action: () -> Unit) {
-        if (suspendUndo) return
+        if (suspendUndo || bulkAdd) return
         val snackbar = Snackbar.make(root, text, Snackbar.LENGTH_SHORT)
         if (enableUndo) {
             snackbar.setAction(R.string.undo) {

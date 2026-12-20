@@ -5,6 +5,7 @@
 package org.fcitx.fcitx5.android.ui.main.settings
 
 import android.app.AlertDialog
+import android.net.Uri
 import android.os.Bundle
 import android.text.InputFilter
 import android.text.InputType
@@ -12,10 +13,13 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -29,9 +33,12 @@ import org.fcitx.fcitx5.android.ui.main.EditDeleteMenuProvider
 import org.fcitx.fcitx5.android.ui.main.MainViewModel
 import org.fcitx.fcitx5.android.ui.main.MainViewModel.ButtonMode
 import org.fcitx.fcitx5.android.utils.NaiveDustman
+import org.fcitx.fcitx5.android.utils.importErrorDialog
 import org.fcitx.fcitx5.android.utils.materialTextInput
 import org.fcitx.fcitx5.android.utils.onPositiveButtonClick
+import org.fcitx.fcitx5.android.utils.queryFileName
 import org.fcitx.fcitx5.android.utils.str
+import org.fcitx.fcitx5.android.utils.toast
 import splitties.views.dsl.core.add
 import splitties.views.dsl.core.lParams
 import splitties.views.dsl.core.matchParent
@@ -46,6 +53,10 @@ class PinyinCustomPhraseFragment : Fragment(), OnItemChangedListener<PinyinCusto
 
     private lateinit var ui: BaseDynamicListUi<PinyinCustomPhrase>
 
+    private lateinit var importLauncher: ActivityResultLauncher<String>
+
+    private lateinit var exportLauncher: ActivityResultLauncher<String>
+
     private val dustman = NaiveDustman<PinyinCustomPhrase>()
 
     private val initialItems = CustomPhraseManager.load() ?: emptyArray()
@@ -59,6 +70,7 @@ class PinyinCustomPhraseFragment : Fragment(), OnItemChangedListener<PinyinCusto
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
+        registerLaunchers()
         lifecycleScope.launch {
             viewModel.fcitx.runOnReady {
                 keyLabel = translate(KEY, CHINESE_ADDONS_DOMAIN)
@@ -79,6 +91,17 @@ class PinyinCustomPhraseFragment : Fragment(), OnItemChangedListener<PinyinCusto
                 }
             }
         ) {
+            init {
+                fab.setOnClickListener {
+                    this@PinyinCustomPhraseFragment.showImportExportOrCreateDialog()
+                }
+            }
+
+            override fun updateFAB() {
+                shouldShowFab = true
+                fab.show()
+            }
+
             override fun showEntry(x: PinyinCustomPhrase): String {
                 val s = x.serialize()
                 val firstLF = s.indexOf('\n')
@@ -188,6 +211,89 @@ class PinyinCustomPhraseFragment : Fragment(), OnItemChangedListener<PinyinCusto
             viewLifecycleOwner,
             Lifecycle.State.STARTED
         )
+    }
+
+    private fun registerLaunchers() {
+        importLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null)
+                importFromUri(uri)
+        }
+        exportLauncher =
+            registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+                if (uri != null)
+                    exportToUri(uri)
+            }
+    }
+
+    private fun showImportExportOrCreateDialog() {
+        val actions = arrayOf(
+            getString(R.string.import_from_file),
+            getString(R.string.export),
+            getString(R.string.create_new)
+        )
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.add)
+            .setItems(actions) { _, i ->
+                when (i) {
+                    0 -> importLauncher.launch("*/*")
+                    1 -> exportLauncher.launch("customphrase.txt")
+                    2 -> ui.showEditDialog(getString(R.string.add)) { ui.addItem(item = it) }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun importFromUri(uri: Uri) {
+        val ctx = requireContext()
+        val cr = ctx.contentResolver
+        lifecycleScope.launch {
+            try {
+                val parsed = withContext(Dispatchers.IO) {
+                    val text = cr.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?: throw IllegalStateException("Unable to open file")
+                    PinyinCustomPhrase.parse(text)
+                }
+                if (parsed.isEmpty()) {
+                    ctx.importErrorDialog(
+                        R.string.exception_customphrase_parse,
+                        cr.queryFileName(uri) ?: uri.toString()
+                    )
+                    return@launch
+                }
+                val newEntries = PinyinCustomPhrase.newEntries(ui.entries, parsed)
+                if (newEntries.isNotEmpty())
+                    ui.addItems(newEntries)
+                ctx.toast(getString(R.string.imported_n_items, newEntries.size))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ctx.importErrorDialog(e)
+            }
+        }
+    }
+
+    private fun exportToUri(uri: Uri) {
+        val ctx = requireContext()
+        val cr = ctx.contentResolver
+        val entries = ui.entries.toList()
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    cr.openOutputStream(uri)?.bufferedWriter()?.use { writer ->
+                        entries.forEach { entry ->
+                            writer.write(entry.serialize())
+                            writer.newLine()
+                        }
+                    } ?: throw IllegalStateException("Unable to open file")
+                }
+                ctx.toast(getString(R.string.exported_n_items, entries.size))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ctx.toast(e)
+            }
+        }
     }
 
     override fun onItemAdded(idx: Int, item: PinyinCustomPhrase) {
