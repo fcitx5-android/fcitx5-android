@@ -80,6 +80,7 @@ import splitties.bitflags.withFlag
 import splitties.dimensions.dp
 import timber.log.Timber
 import kotlin.math.max
+import androidx.core.view.WindowInsetsControllerCompat
 
 class FcitxInputMethodService : LifecycleInputMethodService() {
 
@@ -581,9 +582,31 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     override fun onWindowShown() {
         super.onWindowShown()
+        updateNavigationBarColor()
         highlightColor =
             styledColorOrDefault(android.R.attr.colorAccent, DefaultHighlightColor).alpha(0.4f)
         InputFeedbacks.syncSystemPrefs()
+    }
+
+    private fun updateNavigationBarColor() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return
+
+        val window = window?.window ?: return
+        val theme = ThemeManager.activeTheme
+        val backgroundColor = theme.keyboardColor
+
+        window.setNavigationBarColor(backgroundColor)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val isLight = isColorLight(backgroundColor)
+            val controller = WindowInsetsControllerCompat(window, window.decorView)
+            controller.isAppearanceLightNavigationBars = isLight
+        }
+    }
+
+    private fun isColorLight(color: Int): Boolean {
+        val luminance = (0.299 * Color.red(color) + 0.587 * Color.green(color) + 0.114 * Color.blue(color)) / 255.0
+        return luminance > 0.5
     }
 
     override fun onCreateInputView(): View? {
