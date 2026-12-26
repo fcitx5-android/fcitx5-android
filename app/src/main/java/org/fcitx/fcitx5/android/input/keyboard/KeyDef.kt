@@ -118,8 +118,7 @@ open class KeyDef(
         class AltPreview(content: String, val alternative: String) : Preview(content)
 
         sealed class Keyboard : Popup() {
-            data class Preset(val label: String, val transformPunctuation: Boolean = true) :
-                Keyboard()
+            data class Preset(val label: String) : Keyboard()
 
             class Explicit(val items: Array<String>) : Keyboard()
         }
