@@ -149,8 +149,8 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
         appearanceView.foreground = if (rippled) {
             RippleDrawable(
                 ColorStateList.valueOf(theme.keyPressHighlightColor), null,
-                // ripple should be masked with an opaque color
-                mask ?: highlightMaskDrawable(Color.WHITE)
+                // The ripple follows the key radius even when the key background is hidden.
+                mask ?: insetRadiusDrawable(hMargin, vMargin, radius)
             )
         } else if (bordered && borderStroke) {
             StateListDrawable().apply {
