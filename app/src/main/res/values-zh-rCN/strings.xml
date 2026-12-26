@@ -130,6 +130,9 @@
     <string name="duplicate_builtin_theme">复制内置主题…</string>
     <string name="exception_logcat_created">Logcat 进程已创建</string>
     <string name="exception_quickphrase_parse">无法解析快速输入条目： %1$s</string>
+    <string name="exception_customphrase_parse">无法从文件 %1$s 中解析出任何自定义词组条目</string>
+    <string name="imported_n_items">已导入 %1$d 个条目</string>
+    <string name="exported_n_items">已导出 %1$d 个条目</string>
     <string name="exception_quickphrase_filename">文件 %1$s 的拓展名不是快速输入</string>
     <string name="exception_theme_filename">文件 %1$s 的拓展名不是主题</string>
     <string name="exception_theme_unknown">未知主题 %1$s</string>

@@ -130,6 +130,9 @@
     <string name="duplicate_builtin_theme">Duplicate builtin theme…</string>
     <string name="exception_logcat_created">Logcat process is already created</string>
     <string name="exception_quickphrase_parse">Failed to parse quick phrase line: %1$s</string>
+    <string name="exception_customphrase_parse">Failed to parse any custom phrase entry from the file: %1$s</string>
+    <string name="imported_n_items">%1$d item(s) imported</string>
+    <string name="exported_n_items">%1$d item(s) exported</string>
     <string name="exception_quickphrase_filename">The filename extension of %1$s does not indicate a quick phrase</string>
     <string name="exception_theme_filename">The filename extension of %1$s does not indicate a theme</string>
     <string name="exception_theme_unknown">Theme %1$s is unknown</string>
