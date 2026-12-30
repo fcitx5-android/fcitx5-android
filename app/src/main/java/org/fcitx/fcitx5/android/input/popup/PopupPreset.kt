@@ -151,5 +151,6 @@ val PopupPreset: Map<String, Array<String>> = hashMapOf(
     //
     // Currency
     //
-    "$" to arrayOf("¢", "€", "£", "¥", "₹", "₽", "₺", "₩", "₱", "₿"),
+    // ₿ is Bitcoin, Ӿ is Nano (XNO)
+    "$" to arrayOf("¢", "€", "£", "¥", "₹", "₽", "₺", "₩", "₱", "₿", "Ӿ"),
 )
