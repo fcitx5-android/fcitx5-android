@@ -32,15 +32,23 @@ interface PickerPolicy {
 }
 
 /**
- * Default policy: show all symbols as provided and never need to rebuild
+ * Default policy: show all items as provided, no popups, and never need to rebuild
  */
-class DefaultPickerPolicy : PickerPolicy {
+open class DefaultPickerPolicy : PickerPolicy {
     override fun filter(raw: String) = true
     override fun transform(raw: String) = raw
-    override fun popup(raw: String) =
-        KeyDef.Popup.Keyboard.Preset(label = raw, transformPunctuation = false)
-
+    override fun popup(raw: String): KeyDef.Popup.Keyboard? = null
     override fun invalidateKey() = Unit
+}
+
+/**
+ * Symbol policy: provide explicit popups from [PickerData.SymbolPopup]
+ */
+class SymbolPickerPolicy : DefaultPickerPolicy() {
+    override fun popup(raw: String): KeyDef.Popup.Keyboard? {
+        val items = PickerData.SymbolPopup[raw] ?: return null
+        return KeyDef.Popup.Keyboard.Explicit(items)
+    }
 }
 
 /**
