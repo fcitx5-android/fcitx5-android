@@ -68,7 +68,7 @@ class NavigationBarManager {
                 window.setNavbarBackgroundColor(Color.TRANSPARENT)
                 window.enforceNavbarContrast(false)
                 // it seems One UI 7.0 (Android 15) does not allow drawing behind navbar
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && DeviceUtil.isSamsungOneUI) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && (DeviceUtil.isSamsungOneUI || DeviceUtil.isMIUI)) {
                     shouldUpdateNavbarBackground = true
                 }
             }
