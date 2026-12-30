@@ -2,6 +2,8 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  * SPDX-FileCopyrightText: Copyright 2021-2023 Fcitx5 for Android Contributors
  */
+#include <memory>
+
 #include <fcitx/addonfactory.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/candidatelist.h>
@@ -73,9 +75,9 @@ public:
           return;
         }
         std::vector<CandidateActionEntity> tabs;
-        auto list = ip.candidateList();
+        std::shared_ptr<CandidateList> list = ip.candidateList();
         if (list) {
-            auto tabbed = ip.candidateList()->toTabbed();
+            auto tabbed = list->toTabbed();
             if (tabbed) {
                 auto tabActions = tabbed->tabActions();
                 for (const auto &a: tabActions) {
@@ -94,7 +96,7 @@ public:
     void updateCandidatesBulk() {
         std::vector<CandidateEntity> candidates;
         int total = 0;
-        const auto &list = inputPanel().candidateList();
+        std::shared_ptr<CandidateList> list = inputPanel().candidateList();
         if (list) {
             const auto &bulk = list->toBulk();
             if (bulk) {
@@ -123,7 +125,7 @@ public:
     }
 
     void updateCandidatesPaged() {
-        const auto &list = inputPanel().candidateList();
+        std::shared_ptr<CandidateList> list = inputPanel().candidateList();
         if (!list) {
             frontend_->updatePagedCandidate(PagedCandidateEntity::Empty);
             return;
@@ -148,7 +150,7 @@ public:
     }
 
     bool selectCandidateBulk(int idx) {
-        const auto &list = inputPanel().candidateList();
+        std::shared_ptr<CandidateList> list = inputPanel().candidateList();
         if (!list) {
             return false;
         }
@@ -167,7 +169,7 @@ public:
     }
 
     bool selectCandidatePaged(int idx) {
-        const auto &list = inputPanel().candidateList();
+        std::shared_ptr<CandidateList> list = inputPanel().candidateList();
         if (!list) {
             return false;
         }
@@ -182,7 +184,7 @@ public:
 
     std::vector<CandidateEntity> getCandidates(const int offset, const int limit) {
         std::vector<CandidateEntity> candidates;
-        const auto &list = inputPanel().candidateList();
+        std::shared_ptr<CandidateList> list = inputPanel().candidateList();
         if (list) {
             const int last = offset + limit;
             const auto &bulk = list->toBulk();
@@ -208,7 +210,7 @@ public:
 
     std::vector<CandidateActionEntity> getCandidateAction(const int idx) {
         std::vector<CandidateActionEntity> actions;
-        const auto &list = inputPanel().candidateList();
+        std::shared_ptr<CandidateList> list = inputPanel().candidateList();
         if (list) {
             const auto &actionable = list->toActionable();
             if (actionable) {
@@ -236,7 +238,7 @@ public:
     }
 
     void triggerCandidateAction(const int idx, const int actionIdx) {
-        const auto &list = inputPanel().candidateList();
+        std::shared_ptr<CandidateList> list = inputPanel().candidateList();
         if (!list) return;
         const auto &actionable = list->toActionable();
         if (!actionable) return;
@@ -257,7 +259,7 @@ public:
     }
 
     void triggerTabAction(const int idx) {
-        const auto &list = inputPanel().candidateList();
+        std::shared_ptr<CandidateList> list = inputPanel().candidateList();
         if (!list) return;
         const auto &tabbed = list->toTabbed();
         if (!tabbed) return;
@@ -272,7 +274,7 @@ public:
         if (delta == 0) {
             return;
         }
-        const auto &list = inputPanel().candidateList();
+        std::shared_ptr<CandidateList> list = inputPanel().candidateList();
         if (!list) {
             return;
         }
