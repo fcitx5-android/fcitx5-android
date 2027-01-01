@@ -49,6 +49,11 @@ class NumberRow(ctx: Context, theme: Theme) : BaseKeyboard(ctx, theme, Layout) {
         collapseGestureTriggered = false
     }
 
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        resetState()
+    }
+
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> gestureStartEvent = MotionEvent.obtain(ev)

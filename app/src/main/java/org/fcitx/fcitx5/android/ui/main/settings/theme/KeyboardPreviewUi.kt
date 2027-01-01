@@ -186,7 +186,7 @@ class KeyboardPreviewUi(override val ctx: Context, val theme: Theme) : Ui {
         }
         fakeKawaiiBar.backgroundColor = if (keyBorder) Color.TRANSPARENT else theme.barColor
         fakeKeyboardWindow = TextKeyboard(ctx, theme).also {
-            it.onAttach()
+            it.resetModifiers()
         }
         fakeInputView.apply {
             add(fakeKeyboardWindow, lParams(matchConstraints, keyboardHeight) {

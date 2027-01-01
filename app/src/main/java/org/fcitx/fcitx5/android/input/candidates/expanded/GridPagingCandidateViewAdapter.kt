@@ -15,7 +15,10 @@ import org.fcitx.fcitx5.android.input.candidates.CandidateViewHolder
 import splitties.dimensions.dp
 import splitties.views.dsl.core.matchParent
 
-abstract class GridPagingCandidateViewAdapter(theme: Theme) : PagingCandidateViewAdapter(theme) {
+class GridPagingCandidateViewAdapter(
+    theme: Theme,
+    bindActions: (CandidateViewHolder) -> Unit
+) : PagingCandidateViewAdapter(theme, bindActions) {
 
     companion object {
         // 20f here is chosen randomly, since we only care about the ratio
@@ -33,7 +36,7 @@ abstract class GridPagingCandidateViewAdapter(theme: Theme) : PagingCandidateVie
     }
 
     fun measureWidth(position: Int): Float {
-        val candidate = getItem(position) ?: return 0f
+        val candidate = getItem(position)?.word ?: return 0f
         return measuredWidths[candidate.textWithComment()]
     }
 

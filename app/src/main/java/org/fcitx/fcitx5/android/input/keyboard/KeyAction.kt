@@ -7,7 +7,7 @@ package org.fcitx.fcitx5.android.input.keyboard
 import org.fcitx.fcitx5.android.core.KeyStates
 import org.fcitx.fcitx5.android.core.KeySym
 import org.fcitx.fcitx5.android.core.ScancodeMapping
-import org.fcitx.fcitx5.android.input.picker.PickerWindow
+import org.fcitx.fcitx5.android.input.wm.WindowId
 
 sealed class KeyAction {
 
@@ -37,7 +37,9 @@ sealed class KeyAction {
 
     data class DeleteSelectionAction(val totalCnt: Int = 0) : KeyAction()
 
-    data class PickerSwitchAction(val key: PickerWindow.Key? = null) : KeyAction()
+    data object CancelBackspaceSwipe : KeyAction()
+
+    data class PickerSwitchAction(val key: WindowId.Picker? = null) : KeyAction()
 
     data object SpaceLongPressAction : KeyAction()
 }

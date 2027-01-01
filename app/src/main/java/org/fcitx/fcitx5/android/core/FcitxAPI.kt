@@ -34,6 +34,8 @@ interface FcitxAPI {
 
     val inputPanelCached: FcitxEvent.InputPanelEvent.Data
 
+    val candidateListCached: FcitxEvent.CandidateListEvent.Data?
+
     fun setLogRule(verbose: Boolean)
 
     fun getAddonReverseDependencies(addon: String): List<Pair<String, AddonDep>>

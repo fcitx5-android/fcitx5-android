@@ -11,6 +11,7 @@ import android.widget.Toast
 import androidx.core.text.buildSpannedString
 import androidx.core.text.color
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.Action
@@ -20,18 +21,20 @@ import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
+import org.fcitx.fcitx5.android.input.InputState
 import org.fcitx.fcitx5.android.input.bar.ui.ToolButton
-import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
 import org.fcitx.fcitx5.android.input.dependency.fcitx
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 import org.fcitx.fcitx5.android.input.dependency.theme
-import org.fcitx.fcitx5.android.input.editorinfo.EditorInfoWindow
 import org.fcitx.fcitx5.android.input.status.StatusAreaEntry.Android.Type.InputMethod
 import org.fcitx.fcitx5.android.input.status.StatusAreaEntry.Android.Type.Keyboard
 import org.fcitx.fcitx5.android.input.status.StatusAreaEntry.Android.Type.ReloadConfig
 import org.fcitx.fcitx5.android.input.status.StatusAreaEntry.Android.Type.ThemeList
+import org.fcitx.fcitx5.android.input.wm.Decoration
 import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
+import org.fcitx.fcitx5.android.input.wm.WindowContent
+import org.fcitx.fcitx5.android.input.wm.WindowId
 import org.fcitx.fcitx5.android.utils.AppUtil
 import org.fcitx.fcitx5.android.utils.DeviceUtil
 import org.fcitx.fcitx5.android.utils.alpha
@@ -45,8 +48,9 @@ import splitties.views.dsl.core.lParams
 import splitties.views.dsl.recyclerview.recyclerView
 import splitties.views.recyclerview.gridLayoutManager
 
-class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
-    InputBroadcastReceiver {
+class StatusAreaWindow : InputWindow() {
+
+    private val state: InputState by manager.must()
 
     private val service: FcitxInputMethodService by manager.inputMethodService()
     private val fcitx: FcitxConnection by manager.fcitx()
@@ -172,19 +176,17 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
         }
     }
 
-    override fun onStatusAreaUpdate(actions: Array<Action>) {
+    private fun updateActions(actions: Array<Action>) {
         adapter.entries = arrayOf(
             *staticEntries,
             *Array(actions.size) { StatusAreaEntry.fromAction(actions[it]) }
         )
     }
 
-    override fun onCreateView() = view
-
     private val editorInfoButton by lazy {
         ToolButton(context, R.drawable.ic_baseline_info_24, theme).apply {
             contentDescription = context.getString(R.string.editor_info_inspector)
-            setOnClickListener { windowManager.attachWindow(EditorInfoWindow()) }
+            setOnClickListener { windowManager.show(WindowId.EditorInfo) }
         }
     }
 
@@ -204,18 +206,20 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
         }
     }
 
-    override fun onCreateBarExtension() = barExtension
+    override fun createContent() = WindowContent(view, Decoration.TitleBar("", barExtension))
 
-    override fun onAttached() {
-        fcitx.launchOnReady {
-            val data = it.statusArea()
-            service.lifecycleScope.launch {
-                onStatusAreaUpdate(data)
+    override fun onShow(scope: CoroutineScope, resuming: Boolean) {
+        scope.launch { state.status.collect(::updateActions) }
+        if (state.status.value.isEmpty()) {
+            scope.launch {
+                val previous = state.status.value
+                val actions = fcitx.runOnReady { statusArea() }
+                if (state.status.value === previous) state.updateStatus(actions, state.ime.value.languageCode)
             }
         }
     }
 
-    override fun onDetached() {
+    override fun onHide() {
         popupMenu?.dismiss()
         popupMenu = null
     }

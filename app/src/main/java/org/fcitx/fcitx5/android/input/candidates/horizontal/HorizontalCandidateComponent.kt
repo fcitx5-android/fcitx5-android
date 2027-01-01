@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * SPDX-FileCopyrightText: Copyright 2021-2025 Fcitx5 for Android Contributors
+ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
  */
 
 package org.fcitx.fcitx5.android.input.candidates.horizontal
@@ -8,20 +8,15 @@ package org.fcitx.fcitx5.android.input.candidates.horizontal
 import android.content.res.Configuration
 import android.graphics.drawable.ShapeDrawable
 import android.graphics.drawable.shapes.RectShape
+import android.view.ViewGroup
 import androidx.core.view.updateLayoutParams
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.flexbox.FlexboxLayoutManager
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
-import org.fcitx.fcitx5.android.core.FcitxEvent
-import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
-import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.BooleanKey.ExpandedCandidatesEmpty
-import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.TransitionEvent.ExpandedCandidatesUpdated
-import org.fcitx.fcitx5.android.input.bar.KawaiiBarComponent
-import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
+import org.fcitx.fcitx5.android.input.candidates.CandidateController
 import org.fcitx.fcitx5.android.input.candidates.CandidateViewHolder
 import org.fcitx.fcitx5.android.input.candidates.expanded.decoration.FlexboxVerticalDecoration
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateMode.AlwaysFillWidth
@@ -37,13 +32,13 @@ import splitties.dimensions.dp
 import kotlin.math.max
 
 class HorizontalCandidateComponent :
-    UniqueViewComponent<HorizontalCandidateComponent, RecyclerView>(), InputBroadcastReceiver {
+    UniqueViewComponent<HorizontalCandidateComponent, RecyclerView>() {
 
     private val context by manager.context()
     private val fcitx by manager.fcitx()
     private val theme by manager.theme()
     private val inputView by manager.inputView()
-    private val bar: KawaiiBarComponent by manager.must()
+    private val controller: CandidateController by manager.must()
 
     private val fillStyle by AppPrefs.getInstance().keyboard.horizontalCandidateStyle
     private val maxSpanCountPref by lazy {
@@ -58,84 +53,52 @@ class HorizontalCandidateComponent :
     private var layoutMinWidth = 0
     private var layoutFlexGrow = 1f
 
-    /**
-     * (for [HorizontalCandidateMode.AutoFillWidth] only)
-     * Second layout pass is needed when:
-     * [^1] total candidates count < maxSpanCount && [^2] RecyclerView cannot display all of them
-     * In that case, displayed candidates should be stretched evenly (by setting flexGrow to 1.0f).
-     */
-    private var secondLayoutPassNeeded = false
-    private var secondLayoutPassDone = false
-
-    // Since expanded candidate window is created once the expand button was clicked,
-    // we need to replay the last offset
-    private val _expandedCandidateOffset = MutableSharedFlow<Int>(
-        replay = 1,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST
-    )
-
-    val expandedCandidateOffset = _expandedCandidateOffset.asSharedFlow()
-
-    private fun refreshExpanded(childCount: Int) {
-        _expandedCandidateOffset.tryEmit(childCount)
-        bar.expandButtonStateMachine.push(
-            ExpandedCandidatesUpdated,
-            ExpandedCandidatesEmpty to (adapter.total == childCount)
-        )
-    }
-
-    val adapter: HorizontalCandidateViewAdapter by lazy {
+    private val stripAdapter by lazy {
         object : HorizontalCandidateViewAdapter(theme) {
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CandidateViewHolder =
+                super.onCreateViewHolder(parent, viewType).apply {
+                    bindActions(controller, fcitx, inputView)
+                }
+
             override fun onBindViewHolder(holder: CandidateViewHolder, position: Int) {
                 super.onBindViewHolder(holder, position)
                 holder.itemView.updateLayoutParams<FlexboxLayoutManager.LayoutParams> {
                     minWidth = layoutMinWidth
                     flexGrow = layoutFlexGrow
                 }
-                holder.itemView.setOnClickListener {
-                    fcitx.launchOnReady { it.select(holder.idx) }
-                }
-                holder.itemView.setOnLongClickListener {
-                    inputView.showCandidateActionMenu(holder.idx, holder.candidate.text, holder.ui.root)
-                    true
-                }
-            }
-
-            override fun onViewRecycled(holder: CandidateViewHolder) {
-                holder.itemView.setOnClickListener(null)
-                holder.itemView.setOnLongClickListener(null)
-                super.onViewRecycled(holder)
             }
         }
     }
 
-    val layoutManager: FlexboxLayoutManager by lazy {
+    private val stripLayout by lazy {
         object : FlexboxLayoutManager(context) {
+            private var laidOut: CandidateController.Snapshot? = null
+
             override fun canScrollVertically() = false
             override fun canScrollHorizontally() = false
+
+            override fun onLayoutChildren(recycler: RecyclerView.Recycler, state: RecyclerView.State) {
+                if (!state.isPreLayout) laidOut = stripAdapter.snapshot
+                super.onLayoutChildren(recycler, state)
+            }
+
             override fun onLayoutCompleted(state: RecyclerView.State) {
                 super.onLayoutCompleted(state)
-                val cnt = this.childCount
-                if (secondLayoutPassNeeded) {
-                    if (cnt < adapter.candidates.size) {
-                        // [^2] RecyclerView can't display all candidates
-                        // update LayoutParams in onLayoutCompleted would trigger another
-                        // onLayoutCompleted, skip the second one to avoid infinite loop
-                        if (secondLayoutPassDone) return
-                        secondLayoutPassDone = true
-                        for (i in 0 until cnt) {
-                            getChildAt(i)!!.updateLayoutParams<LayoutParams> {
-                                flexGrow = 1f
-                            }
-                        }
-                    } else {
-                        secondLayoutPassNeeded = false
+                val snapshot = laidOut ?: return
+                if (snapshot !== stripAdapter.snapshot) return
+                // Auto-fill stretches a short list only if it didn't fit at its natural width.
+                if (fillStyle == AutoFillWidth && layoutFlexGrow == 0f &&
+                    childCount in 1 until snapshot.data.candidates.size
+                ) {
+                    // Updating the children triggers another onLayoutCompleted. Set the guard
+                    // first so the second pass doesn't request yet another layout.
+                    layoutFlexGrow = 1f
+                    for (i in 0 until childCount) {
+                        getChildAt(i)!!.updateLayoutParams<LayoutParams> { flexGrow = 1f }
                     }
                 }
-                refreshExpanded(cnt)
+                controller.measure(snapshot, childCount)
             }
-            // no need to override `generate{,Default}LayoutParams`, because HorizontalCandidateViewAdapter
-            // guarantees ViewHolder's layoutParams to be `FlexboxLayoutManager.LayoutParams`
         }
     }
 
@@ -152,47 +115,35 @@ class HorizontalCandidateComponent :
         object : RecyclerView(context) {
             override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
                 super.onSizeChanged(w, h, oldw, oldh)
-                if (fillStyle == AutoFillWidth) {
-                    val maxSpanCount = maxSpanCountPref.getValue()
-                    layoutMinWidth = w / maxSpanCount - dividerDrawable.intrinsicWidth
+                if (w != oldw && fillStyle == AutoFillWidth) {
+                    stripAdapter.snapshot?.let { display(it, w) }
                 }
             }
         }.apply {
             id = R.id.candidate_view
             itemAnimator = null
-            adapter = this@HorizontalCandidateComponent.adapter
-            layoutManager = this@HorizontalCandidateComponent.layoutManager
+            adapter = stripAdapter
+            layoutManager = stripLayout
             addItemDecoration(FlexboxVerticalDecoration(dividerDrawable))
         }
     }
 
-    override fun onCandidateUpdate(data: FcitxEvent.CandidateListEvent.Data) {
-        val candidates = data.candidates
-        val total = data.total
-        val maxSpanCount = maxSpanCountPref.getValue()
-        when (fillStyle) {
-            NeverFillWidth -> {
-                layoutMinWidth = 0
-                layoutFlexGrow = 0f
-                secondLayoutPassNeeded = false
-            }
-            AutoFillWidth -> {
-                layoutMinWidth = view.width / maxSpanCount - dividerDrawable.intrinsicWidth
-                layoutFlexGrow = if (candidates.size < maxSpanCount) 0f else 1f
-                // [^1] total candidates count < maxSpanCount
-                secondLayoutPassNeeded = candidates.size < maxSpanCount
-                secondLayoutPassDone = false
-            }
-            AlwaysFillWidth -> {
-                layoutMinWidth = 0
-                layoutFlexGrow = 1f
-                secondLayoutPassNeeded = false
-            }
+    fun bind(scope: CoroutineScope) {
+        scope.launch {
+            controller.candidates.collect { display(it, view.width) }
         }
-        adapter.updateCandidates(candidates, total)
-        // not sure why empty candidates won't trigger `FlexboxLayoutManager#onLayoutCompleted()`
-        if (candidates.isEmpty()) {
-            refreshExpanded(0)
+    }
+
+    private fun display(snapshot: CandidateController.Snapshot, width: Int) {
+        val spanCount = maxSpanCountPref.getValue()
+        layoutMinWidth = if (fillStyle == AutoFillWidth) {
+            (width / spanCount - dividerDrawable.intrinsicWidth).coerceAtLeast(0)
+        } else 0
+        layoutFlexGrow = when (fillStyle) {
+            NeverFillWidth -> 0f
+            AutoFillWidth -> if (snapshot.data.candidates.size < spanCount) 0f else 1f
+            AlwaysFillWidth -> 1f
         }
+        stripAdapter.updateCandidates(snapshot)
     }
 }

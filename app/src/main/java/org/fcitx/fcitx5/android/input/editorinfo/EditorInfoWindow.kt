@@ -5,12 +5,15 @@
 package org.fcitx.fcitx5.android.input.editorinfo
 
 import android.content.ClipData
+import kotlinx.coroutines.CoroutineScope
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
 import org.fcitx.fcitx5.android.input.bar.ui.ToolButton
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 import org.fcitx.fcitx5.android.input.dependency.theme
+import org.fcitx.fcitx5.android.input.wm.Decoration
 import org.fcitx.fcitx5.android.input.wm.InputWindow
+import org.fcitx.fcitx5.android.input.wm.WindowContent
 import org.fcitx.fcitx5.android.utils.clipboardManager
 import org.fcitx.fcitx5.android.utils.toast
 import splitties.dimensions.dp
@@ -18,7 +21,7 @@ import splitties.views.dsl.core.add
 import splitties.views.dsl.core.horizontalLayout
 import splitties.views.dsl.core.lParams
 
-class EditorInfoWindow : InputWindow.ExtendedInputWindow<EditorInfoWindow>() {
+class EditorInfoWindow : InputWindow() {
 
     private val service: FcitxInputMethodService by manager.inputMethodService()
     private val theme by manager.theme()
@@ -39,10 +42,6 @@ class EditorInfoWindow : InputWindow.ExtendedInputWindow<EditorInfoWindow>() {
         EditorInfoUi(context, theme)
     }
 
-    override val title by lazy {
-        context.getString(R.string.editor_info_inspector)
-    }
-
     private val copyButton by lazy {
         ToolButton(context, R.drawable.ic_baseline_content_copy_24, theme).apply {
             setOnClickListener {
@@ -59,14 +58,12 @@ class EditorInfoWindow : InputWindow.ExtendedInputWindow<EditorInfoWindow>() {
         }
     }
 
-    override fun onCreateView() = ui.root
+    override fun createContent() = WindowContent(
+        ui.root, Decoration.TitleBar(context.getString(R.string.editor_info_inspector), barExtension)
+    )
 
-    override fun onCreateBarExtension() = barExtension
-
-    override fun onAttached() {
+    override fun onShow(scope: CoroutineScope, resuming: Boolean) {
         propertyMap = EditorInfoParser.parse(service.currentInputEditorInfo)
         ui.setValues(propertyMap)
     }
-
-    override fun onDetached() {}
 }

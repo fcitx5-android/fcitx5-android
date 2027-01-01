@@ -5,14 +5,13 @@
 
 package org.fcitx.fcitx5.android.input.keyboard
 
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.core.FcitxAPI
 import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
-import org.fcitx.fcitx5.android.input.broadcast.PreeditEmptyStateComponent
-import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateComponent
+import org.fcitx.fcitx5.android.input.InputState
+import org.fcitx.fcitx5.android.input.candidates.CandidateController
 import org.fcitx.fcitx5.android.input.dependency.context
 import org.fcitx.fcitx5.android.input.dependency.fcitx
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
@@ -32,8 +31,8 @@ import org.fcitx.fcitx5.android.input.keyboard.KeyAction.ShowInputMethodPickerAc
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction.SpaceLongPressAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction.SymAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction.UnicodeAction
-import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
+import org.fcitx.fcitx5.android.input.wm.WindowId
 import org.fcitx.fcitx5.android.utils.switchToNextIME
 import org.mechdancer.dependency.Dependent
 import org.mechdancer.dependency.UniqueComponent
@@ -51,9 +50,10 @@ class CommonKeyActionListener :
     private val context by manager.context()
     private val fcitx by manager.fcitx()
     private val service by manager.inputMethodService()
-    private val preeditState: PreeditEmptyStateComponent by manager.must()
-    private val horizontalCandidate: HorizontalCandidateComponent by manager.must()
+    private val state: InputState by manager.must()
+    private val candidates: CandidateController by manager.must()
     private val windowManager: InputWindowManager by manager.must()
+    private val layouts: KeyboardLayoutManager by manager.must()
 
     private var lastPickerType by AppPrefs.getInstance().internal.lastPickerType
 
@@ -136,8 +136,7 @@ class CommonKeyActionListener :
                     when (backspaceSwipeState) {
                         Stopped -> {
                             backspaceSwipeState = if (
-                                preeditState.isEmpty &&
-                                horizontalCandidate.adapter.total <= 0 // total is -1 on initialization
+                                state.preeditEmpty.value && candidates.candidates.value.data.candidates.isEmpty()
                             ) {
                                 service.applySelectionOffset(action.start, action.end)
                                 Selection
@@ -161,14 +160,14 @@ class CommonKeyActionListener :
                     }
                     backspaceSwipeState = Stopped
                 }
-                is PickerSwitchAction -> {
-                    // update lastSymbolType only when specified explicitly
-                    val key = action.key?.also { k -> lastPickerType = k.name }
-                        ?: runCatching { PickerWindow.Key.valueOf(lastPickerType) }.getOrNull()
-                        ?: PickerWindow.Key.Emoji
-                    ContextCompat.getMainExecutor(service).execute {
-                        windowManager.attachWindow(key)
-                    }
+                KeyAction.CancelBackspaceSwipe -> backspaceSwipeState = Stopped
+                is KeyAction.LayoutSwitchAction -> windowManager.navigateAfterGesture {
+                    layouts.select(action.act)
+                }
+                is PickerSwitchAction -> windowManager.navigateAfterGesture {
+                    action.key?.also { lastPickerType = it.name }
+                        ?: WindowId.Picker.entries.firstOrNull { it.name == lastPickerType }
+                        ?: WindowId.Picker.Emoji
                 }
                 is SpaceLongPressAction -> {
                     when (spaceKeyLongPressBehavior) {

@@ -8,14 +8,13 @@ import org.fcitx.fcitx5.android.input.bar.KawaiiBarStateMachine.BooleanKey.Candi
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarStateMachine.BooleanKey.PreeditEmpty
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarStateMachine.State.Candidate
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarStateMachine.State.Idle
-import org.fcitx.fcitx5.android.input.bar.KawaiiBarStateMachine.State.Title
 import org.fcitx.fcitx5.android.utils.BuildTransitionEvent
 import org.fcitx.fcitx5.android.utils.EventStateMachine
 import org.fcitx.fcitx5.android.utils.TransitionBuildBlock
 
 object KawaiiBarStateMachine {
     enum class State {
-        Idle, Candidate, Title
+        Idle, Candidate
     }
 
     enum class BooleanKey : EventStateMachine.BooleanStateKey {
@@ -35,15 +34,6 @@ object KawaiiBarStateMachine {
             from(Candidate) transitTo Idle onF {
                 it(PreeditEmpty) == true && it(CandidateEmpty) == true
             }
-        }),
-        ExtendedWindowAttached({
-            from(Idle) transitTo Title
-            from(Candidate) transitTo Title
-        }),
-        WindowDetached({
-            // candidate state has higher priority so here it goes first
-            from(Title) transitTo Candidate on (CandidateEmpty to false)
-            from(Title) transitTo Idle
         }),
     }
 

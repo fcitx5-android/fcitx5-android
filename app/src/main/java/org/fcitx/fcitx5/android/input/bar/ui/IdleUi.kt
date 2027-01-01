@@ -237,6 +237,7 @@ class IdleUi(
                 enableSlideTransition(idleBody, numberRow, Gravity.START, Gravity.END)
             }
             idleBody.visibility = View.VISIBLE
+            numberRow.cancelPendingInputEvents()
             numberRow.visibility = View.GONE
             numberRow.keyActionListener = null
             numberRow.popupActionListener = null

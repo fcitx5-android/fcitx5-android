@@ -20,11 +20,10 @@ import splitties.dimensions.dp
 import splitties.views.dsl.core.wrapContent
 import splitties.views.setPaddingDp
 
-class FlexboxExpandedCandidateWindow :
-    BaseExpandedCandidateWindow<FlexboxExpandedCandidateWindow>() {
+class FlexboxExpandedCandidateWindow : BaseExpandedCandidateWindow() {
 
     override val adapter by lazy {
-        object : PagingCandidateViewAdapter(theme) {
+        object : PagingCandidateViewAdapter(theme, ::bindActions) {
             override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CandidateViewHolder {
                 return super.onCreateViewHolder(parent, viewType).apply {
                     itemView.apply {
@@ -34,16 +33,6 @@ class FlexboxExpandedCandidateWindow :
                             .apply { flexGrow = 1f }
                     }
                 }
-            }
-
-            override fun onBindViewHolder(holder: CandidateViewHolder, position: Int) {
-                super.onBindViewHolder(holder, position)
-                bindCandidateUiViewHolder(holder)
-            }
-
-            override fun onViewRecycled(holder: CandidateViewHolder) {
-                recycleCandidateViewHolder(holder)
-                super.onViewRecycled(holder)
             }
         }
     }

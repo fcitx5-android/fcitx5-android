@@ -11,14 +11,12 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearSmoothScroller
 import androidx.recyclerview.widget.RecyclerView
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
-import org.fcitx.fcitx5.android.input.candidates.CandidateViewHolder
 import org.fcitx.fcitx5.android.input.candidates.expanded.ExpandedCandidateLayout
 import org.fcitx.fcitx5.android.input.candidates.expanded.GridPagingCandidateViewAdapter
 import org.fcitx.fcitx5.android.input.candidates.expanded.SpanHelper
 import org.fcitx.fcitx5.android.input.candidates.expanded.decoration.GridDecoration
 
-class GridExpandedCandidateWindow :
-    BaseExpandedCandidateWindow<GridExpandedCandidateWindow>() {
+class GridExpandedCandidateWindow : BaseExpandedCandidateWindow() {
 
     private val gridSpanCount by lazy {
         AppPrefs.getInstance().keyboard.run {
@@ -30,17 +28,7 @@ class GridExpandedCandidateWindow :
     }
 
     override val adapter by lazy {
-        object : GridPagingCandidateViewAdapter(theme) {
-            override fun onBindViewHolder(holder: CandidateViewHolder, position: Int) {
-                super.onBindViewHolder(holder, position)
-                bindCandidateUiViewHolder(holder)
-            }
-
-            override fun onViewRecycled(holder: CandidateViewHolder) {
-                recycleCandidateViewHolder(holder)
-                super.onViewRecycled(holder)
-            }
-        }
+        GridPagingCandidateViewAdapter(theme, ::bindActions)
     }
 
     override val layoutManager by lazy {

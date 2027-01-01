@@ -121,6 +121,7 @@ class PickerPagesAdapter(
     }
 
     override fun onViewDetachedFromWindow(holder: ViewHolder) {
+        holder.itemView.cancelPendingInputEvents()
         holder.ui.keyActionListener = null
         holder.ui.popupActionListener = null
     }

@@ -7,13 +7,11 @@ package org.fcitx.fcitx5.android.input.bar.ui
 import android.content.Context
 import android.graphics.Typeface
 import android.view.View
-import androidx.core.view.isVisible
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
 import splitties.dimensions.dp
 import splitties.views.dsl.constraintlayout.after
 import splitties.views.dsl.constraintlayout.bottomOfParent
-import splitties.views.dsl.constraintlayout.centerHorizontally
 import splitties.views.dsl.constraintlayout.centerVertically
 import splitties.views.dsl.constraintlayout.constraintLayout
 import splitties.views.dsl.constraintlayout.endOfParent
@@ -65,21 +63,13 @@ class TitleUi(override val ctx: Context, theme: Theme) : Ui {
         titleText.text = title
     }
 
-    fun addExtension(view: View, showTitle: Boolean) {
-        if (extension != null) {
-            throw IllegalStateException("TitleBar extension is already present")
-        }
-        backButton.isVisible = showTitle
-        titleText.isVisible = showTitle
+    fun addExtension(view: View) {
+        check(extension == null)
         extension = view
         root.run {
             add(view, lParams(matchConstraints, dp(40)) {
                 centerVertically()
-                if (showTitle) {
-                    endOfParent(dp(5))
-                } else {
-                    centerHorizontally()
-                }
+                endOfParent(dp(5))
             })
         }
     }

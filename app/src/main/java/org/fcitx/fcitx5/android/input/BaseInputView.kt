@@ -67,20 +67,28 @@ abstract class BaseInputView(
             }
         }
 
-    private fun triggerCandidateAction(idx: Int, actionIdx: Int) {
-        fcitx.runIfReady { triggerCandidateAction(idx, actionIdx) }
-    }
-
     private var candidateActionMenu: PopupMenu? = null
+    private var candidateMenuJob: Job? = null
+
+    fun dismissCandidateActionMenu() {
+        candidateMenuJob?.cancel()
+        candidateMenuJob = null
+        candidateActionMenu?.dismiss()
+        candidateActionMenu = null
+    }
 
     val themedContext = context.withTheme(R.style.Theme_InputViewTheme)
 
-    fun showCandidateActionMenu(idx: Int, text: String, view: View) {
-        candidateActionMenu?.dismiss()
-        candidateActionMenu = null
-        service.lifecycleScope.launch {
+    fun showCandidateActionMenu(
+        idx: Int,
+        text: String,
+        view: View,
+        isCurrent: () -> Boolean = { true }
+    ) {
+        dismissCandidateActionMenu()
+        candidateMenuJob = service.lifecycleScope.launch {
             val actions = fcitx.runOnReady { getCandidateActions(idx) }
-            if (actions.isEmpty()) return@launch
+            if (actions.isEmpty() || !view.isAttachedToWindow || !isCurrent()) return@launch
             InputFeedbacks.hapticFeedback(view, longPress = true)
             candidateActionMenu = PopupMenu(themedContext, view).apply {
                 menu.add(buildSpannedString {
@@ -99,7 +107,9 @@ abstract class BaseInputView(
                 }
                 actions.forEach { action ->
                     menu.item(action.text) {
-                        triggerCandidateAction(idx, action.id)
+                        fcitx.runIfReady {
+                            if (isCurrent()) triggerCandidateAction(idx, action.id)
+                        }
                     }
                 }
                 setOnDismissListener {
@@ -149,6 +159,7 @@ abstract class BaseInputView(
 
     override fun onDetachedFromWindow() {
         handleEvents = false
+        dismissCandidateActionMenu()
         super.onDetachedFromWindow()
     }
 }

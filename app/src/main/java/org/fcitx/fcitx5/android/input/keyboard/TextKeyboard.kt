@@ -149,7 +149,7 @@ class TextKeyboard(
         super.onAction(transformed, source)
     }
 
-    override fun onAttach() {
+    fun resetModifiers() {
         capsState = CapsState.None
         updateCapsButtonIcon()
         updateAlphabetKeys()
@@ -168,9 +168,6 @@ class TextKeyboard(
         space.mainText.text = buildString {
             append(ime.displayName)
             ime.subMode.run { label.ifEmpty { name.ifEmpty { null } } }?.let { append(" ($it)") }
-        }
-        if (capsState != CapsState.None) {
-            switchCapsState()
         }
     }
 

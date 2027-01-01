@@ -10,8 +10,8 @@ import android.view.ViewGroup
 import androidx.annotation.CallSuper
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.flexbox.FlexboxLayoutManager
-import org.fcitx.fcitx5.android.core.CandidateWord
 import org.fcitx.fcitx5.android.data.theme.Theme
+import org.fcitx.fcitx5.android.input.candidates.CandidateController.Snapshot
 import org.fcitx.fcitx5.android.input.candidates.CandidateItemUi
 import org.fcitx.fcitx5.android.input.candidates.CandidateViewHolder
 import splitties.dimensions.dp
@@ -22,26 +22,16 @@ import splitties.views.setPaddingDp
 open class HorizontalCandidateViewAdapter(val theme: Theme) :
     RecyclerView.Adapter<CandidateViewHolder>() {
 
-    init {
-        setHasStableIds(true)
-    }
-
-    var candidates: Array<CandidateWord> = arrayOf()
-        private set
-
-    var total = -1
+    var snapshot: Snapshot? = null
         private set
 
     @SuppressLint("NotifyDataSetChanged")
-    fun updateCandidates(data: Array<CandidateWord>, total: Int) {
-        this.candidates = data
-        this.total = total
+    fun updateCandidates(data: Snapshot) {
+        snapshot = data
         notifyDataSetChanged()
     }
 
-    override fun getItemCount() = candidates.size
-
-    override fun getItemId(position: Int) = candidates.getOrNull(position).hashCode().toLong()
+    override fun getItemCount() = snapshot?.data?.candidates?.size ?: 0
 
     @CallSuper
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CandidateViewHolder {
@@ -56,7 +46,8 @@ open class HorizontalCandidateViewAdapter(val theme: Theme) :
 
     @CallSuper
     override fun onBindViewHolder(holder: CandidateViewHolder, position: Int) {
-        holder.update(position, candidates[position])
+        val list = checkNotNull(snapshot)
+        holder.update(position, list.data.candidates[position], list)
     }
 
     @CallSuper

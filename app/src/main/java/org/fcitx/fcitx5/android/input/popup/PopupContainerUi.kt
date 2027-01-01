@@ -73,8 +73,13 @@ abstract class PopupContainerUi(
         }
     }
 
+    private val location = IntArray(2)
+
     fun changeFocus(x: Float, y: Float): Boolean {
-        return onChangeFocus(x - offsetX, y - offsetY)
+        if (!root.isLaidOut) return false
+        // The touch target may be wider than the key face, and layout can clamp the popup.
+        root.getLocationInWindow(location)
+        return onChangeFocus(x - location[0], y - location[1])
     }
 
     /**

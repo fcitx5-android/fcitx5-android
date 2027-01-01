@@ -5,23 +5,27 @@
 package org.fcitx.fcitx5.android.input.editing
 
 import android.view.KeyEvent
-import android.view.View
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.InputFeedbacks
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
-import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
-import org.fcitx.fcitx5.android.input.clipboard.ClipboardWindow
+import org.fcitx.fcitx5.android.input.InputState
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 import org.fcitx.fcitx5.android.input.dependency.theme
 import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView
+import org.fcitx.fcitx5.android.input.wm.Decoration
 import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
+import org.fcitx.fcitx5.android.input.wm.WindowContent
+import org.fcitx.fcitx5.android.input.wm.WindowId
 import org.mechdancer.dependency.manager.must
 
-class TextEditingWindow : InputWindow.ExtendedInputWindow<TextEditingWindow>(),
-    InputBroadcastReceiver {
+class TextEditingWindow : InputWindow() {
+
+    private val state: InputState by manager.must()
 
     private val service: FcitxInputMethodService by manager.inputMethodService()
     private val windowManager: InputWindowManager by manager.must()
@@ -93,28 +97,21 @@ class TextEditingWindow : InputWindow.ExtendedInputWindow<TextEditingWindow>(),
                 service.sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
             }
             clipboardButton.setOnClickListener {
-                windowManager.attachWindow(ClipboardWindow())
+                windowManager.show(WindowId.Clipboard)
             }
         }
     }
 
-    override fun onCreateView(): View = ui.root
+    override fun createContent() = WindowContent(
+        ui.root, Decoration.TitleBar(context.getString(R.string.text_editing), ui.extension)
+    )
 
-    override fun onAttached() {
-        val range = service.currentInputSelection
-        onSelectionUpdate(range.start, range.end)
+    override fun onShow(scope: CoroutineScope, resuming: Boolean) {
+        scope.launch {
+            state.selection.collect { range ->
+                hasSelection = range.start != range.end
+                ui.updateSelection(hasSelection, userSelection)
+            }
+        }
     }
-
-    override fun onDetached() {}
-
-    override fun onSelectionUpdate(start: Int, end: Int) {
-        hasSelection = start != end
-        ui.updateSelection(hasSelection, userSelection)
-    }
-
-    override val title by lazy {
-        context.getString(R.string.text_editing)
-    }
-
-    override fun onCreateBarExtension(): View = ui.extension
 }

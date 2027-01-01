@@ -31,6 +31,7 @@ import org.fcitx.fcitx5.android.data.theme.ThemePrefs.PunctuationPosition
 import org.fcitx.fcitx5.android.input.AutoScaleTextView
 import org.fcitx.fcitx5.android.input.keyboard.KeyDef.Appearance.Border
 import org.fcitx.fcitx5.android.input.keyboard.KeyDef.Appearance.Variant
+import org.fcitx.fcitx5.android.input.popup.PopupAction
 import org.fcitx.fcitx5.android.utils.styledFloat
 import org.fcitx.fcitx5.android.utils.unset
 import splitties.dimensions.dp
@@ -78,11 +79,20 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
 
     private val cachedLocation = intArrayOf(0, 0)
     private val cachedBounds = Rect()
-    private var boundsValid = false
     val bounds: Rect
-        get() = cachedBounds.also {
-            if (!boundsValid) updateBounds()
+        get() {
+            // ViewPager can lay out a picker page off-screen and scroll it into view without
+            // laying out the keys again. Read the popup anchor at press time.
+            val (x, y) = cachedLocation.also { appearanceView.getLocationInWindow(it) }
+            cachedBounds.set(x, y, x + appearanceView.width, y + appearanceView.height)
+            return cachedBounds
         }
+
+    // A widened touch target can start to the left of the visible key face.
+    fun popupFocus(x: Float, y: Float): PopupAction.ChangeFocusAction {
+        getLocationInWindow(cachedLocation)
+        return PopupAction.ChangeFocusAction(id, x + cachedLocation[0], y + cachedLocation[1])
+    }
 
     /**
      * KeyView content left margin, in percentage of parent width
@@ -183,14 +193,7 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
         appearanceView.alpha = if (enabled) 1f else styledFloat(android.R.attr.disabledAlpha)
     }
 
-    fun updateBounds() {
-        val (x, y) = cachedLocation.also { appearanceView.getLocationInWindow(it) }
-        cachedBounds.set(x, y, x + appearanceView.width, y + appearanceView.height)
-        boundsValid = true
-    }
-
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        boundsValid = false
         if (layoutMarginLeft != 0f || layoutMarginRight != 0f) {
             val w = right - left
             val h = bottom - top

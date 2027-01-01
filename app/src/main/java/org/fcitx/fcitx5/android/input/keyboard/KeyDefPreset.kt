@@ -14,7 +14,7 @@ import org.fcitx.fcitx5.android.core.KeySym
 import org.fcitx.fcitx5.android.data.InputFeedbacks
 import org.fcitx.fcitx5.android.input.keyboard.KeyDef.Appearance.Border
 import org.fcitx.fcitx5.android.input.keyboard.KeyDef.Appearance.Variant
-import org.fcitx.fcitx5.android.input.picker.PickerWindow
+import org.fcitx.fcitx5.android.input.wm.WindowId
 
 val NumLockState = KeyStates(KeyState.NumLock, KeyState.Virtual)
 
@@ -264,7 +264,7 @@ class ImageLayoutSwitchKey(
 class ImagePickerSwitchKey(
     @DrawableRes
     icon: Int,
-    to: PickerWindow.Key,
+    to: WindowId.Picker,
     percentWidth: Float = 0.1f,
     variant: Variant = Variant.AltForeground,
     viewId: Int = -1
@@ -282,7 +282,7 @@ class ImagePickerSwitchKey(
 
 class TextPickerSwitchKey(
     text: String,
-    to: PickerWindow.Key,
+    to: WindowId.Picker,
     percentWidth: Float = 0.1f,
     variant: Variant = Variant.AltForeground,
     viewId: Int = -1

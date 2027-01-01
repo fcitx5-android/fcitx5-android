@@ -194,6 +194,10 @@ abstract class BaseKeyboard(
                             onAction(KeyAction.DeleteSelectionAction(event.totalX))
                             false
                         }
+                        GestureType.Cancel -> {
+                            onAction(KeyAction.CancelBackspaceSwipe)
+                            false
+                        }
                         else -> false
                     }
                 }
@@ -245,6 +249,15 @@ abstract class BaseKeyboard(
                     }
                 }
             }
+            if (def.popup != null) {
+                val previous = onGestureListener
+                onGestureListener = OnGestureListener { view, event ->
+                    if (event.type == GestureType.Cancel) {
+                        onPopupAction(PopupAction.DismissAction(view.id))
+                    }
+                    previous?.onGesture(view, event) ?: false
+                }
+            }
             def.popup?.forEach {
                 when (it) {
                     // TODO: gesture processing middleware
@@ -261,7 +274,7 @@ abstract class BaseKeyboard(
                             view as KeyView
                             when (event.type) {
                                 GestureType.Move -> {
-                                    onPopupChangeFocus(view.id, event.x, event.y)
+                                    onPopupChangeFocus(view, event.x, event.y)
                                 }
                                 GestureType.Up -> {
                                     onPopupTrigger(view.id)
@@ -283,7 +296,7 @@ abstract class BaseKeyboard(
                             view as KeyView
                             when (event.type) {
                                 GestureType.Move -> {
-                                    onPopupChangeFocus(view.id, event.x, event.y)
+                                    onPopupChangeFocus(view, event.x, event.y)
                                 }
                                 GestureType.Up -> {
                                     onPopupTrigger(view.id)
@@ -311,6 +324,7 @@ abstract class BaseKeyboard(
                                     GestureType.Up -> {
                                         onPopupAction(PopupAction.DismissAction(view.id))
                                     }
+                                    GestureType.Cancel -> Unit
                                 }
                             }
                             // never consume gesture in preview popup
@@ -351,9 +365,7 @@ abstract class BaseKeyboard(
 
     private fun releaseAllTouchTargets() {
         touchTargets.forEach {
-            val keyView = it.value.view
-            keyView.cancelGestures()
-            onPopupAction(PopupAction.DismissAction(keyView.id))
+            it.value.view.cancelGestures()
         }
         touchTargets.clear()
     }
@@ -468,8 +480,8 @@ abstract class BaseKeyboard(
         popupActionListener?.onPopupAction(action)
     }
 
-    private fun onPopupChangeFocus(viewId: Int, x: Float, y: Float): Boolean {
-        val changeFocusAction = PopupAction.ChangeFocusAction(viewId, x, y)
+    private fun onPopupChangeFocus(view: KeyView, x: Float, y: Float): Boolean {
+        val changeFocusAction = view.popupFocus(x, y)
         popupActionListener?.onPopupAction(changeFocusAction)
         return changeFocusAction.outResult
     }
@@ -484,10 +496,6 @@ abstract class BaseKeyboard(
         return true
     }
 
-    open fun onAttach() {
-        // do nothing by default
-    }
-
     open fun onReturnDrawableUpdate(@DrawableRes returnDrawable: Int) {
         // do nothing by default
     }
@@ -500,7 +508,8 @@ abstract class BaseKeyboard(
         // do nothing by default
     }
 
-    open fun onDetach() {
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
         releaseAllTouchTargets()
     }
 

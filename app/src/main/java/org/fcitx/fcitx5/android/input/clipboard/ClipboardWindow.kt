@@ -24,7 +24,8 @@ import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import com.google.android.material.snackbar.BaseTransientBottomBar.BaseCallback
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.snackbar.SnackbarContentLayout
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardManager
@@ -42,9 +43,11 @@ import org.fcitx.fcitx5.android.input.clipboard.ClipboardStateMachine.Transition
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardStateMachine.TransitionEvent.ClipboardListeningUpdated
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 import org.fcitx.fcitx5.android.input.dependency.theme
-import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
+import org.fcitx.fcitx5.android.input.wm.Decoration
 import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
+import org.fcitx.fcitx5.android.input.wm.WindowContent
+import org.fcitx.fcitx5.android.input.wm.WindowId
 import org.fcitx.fcitx5.android.utils.AppUtil
 import org.fcitx.fcitx5.android.utils.EventStateMachine
 import org.fcitx.fcitx5.android.utils.item
@@ -54,7 +57,7 @@ import splitties.dimensions.dp
 import splitties.resources.styledColor
 import splitties.views.dsl.core.withTheme
 
-class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
+class ClipboardWindow : InputWindow() {
 
     private val service: FcitxInputMethodService by manager.inputMethodService()
     private val windowManager: InputWindowManager by manager.must()
@@ -85,7 +88,7 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
     private val clipboardEntriesPager by lazy {
         Pager(PagingConfig(pageSize = 16)) { ClipboardManager.allEntries() }
     }
-    private var adapterSubmitJob: Job? = null
+    private var visibleScope: CoroutineScope? = null
 
     private val adapter: ClipboardAdapter by lazy {
         object : ClipboardAdapter(
@@ -125,7 +128,7 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
 
             override fun onPaste(entry: ClipboardEntry) {
                 service.commitText(entry.text)
-                if (clipboardReturnAfterPaste) windowManager.attachWindow(KeyboardWindow)
+                if (clipboardReturnAfterPaste) windowManager.show(WindowId.Keyboard)
             }
         }
     }
@@ -164,14 +167,16 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
                 clipboardEnabledPref.setValue(true)
             }
             deleteAllButton.setOnClickListener {
-                service.lifecycleScope.launch {
+                visibleScope?.launch {
                     promptDeleteAll(ClipboardManager.haveUnpinned())
                 }
             }
         }
     }
 
-    override fun onCreateView(): View = ui.root
+    override fun createContent() = WindowContent(
+        ui.root, Decoration.TitleBar(context.getString(R.string.clipboard), ui.extension)
+    )
 
     private var promptMenu: PopupMenu? = null
 
@@ -203,6 +208,10 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
 
     @SuppressLint("RestrictedApi")
     private fun showUndoSnackbar(vararg id: Int) {
+        if (visibleScope == null) {
+            service.lifecycleScope.launch { ClipboardManager.realDelete() }
+            return
+        }
         id.forEach { pendingDeleteIds.add(it) }
         val str = context.resources.getString(R.string.num_items_deleted, pendingDeleteIds.size)
         snackbarInstance = Snackbar.make(snackbarCtx, ui.root, str, Snackbar.LENGTH_LONG)
@@ -251,7 +260,8 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
             }
     }
 
-    override fun onAttached() {
+    override fun onShow(scope: CoroutineScope, resuming: Boolean) {
+        visibleScope = scope
         val isEmpty = ClipboardManager.itemCount == 0
         val isListening = clipboardEnabledPref.getValue()
         val initialState = when {
@@ -264,29 +274,23 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
         }
         // manually switch to initial ui
         ui.switchUiByState(initialState)
-        adapter.addLoadStateListener {
-            val empty = it.append.endOfPaginationReached && adapter.itemCount < 1
-            stateMachine.push(ClipboardDbUpdated, ClipboardDbEmpty to empty)
-        }
-        adapterSubmitJob = service.lifecycleScope.launch {
-            clipboardEntriesPager.flow.collect {
-                adapter.submitData(it)
+        scope.launch {
+            adapter.loadStateFlow.collect {
+                val empty = it.append.endOfPaginationReached && adapter.itemCount < 1
+                stateMachine.push(ClipboardDbUpdated, ClipboardDbEmpty to empty)
             }
+        }
+        scope.launch {
+            clipboardEntriesPager.flow.collectLatest { adapter.submitData(it) }
         }
         clipboardEnabledPref.registerOnChangeListener(clipboardEnabledListener)
     }
 
-    override fun onDetached() {
+    override fun onHide() {
+        visibleScope = null
         clipboardEnabledPref.unregisterOnChangeListener(clipboardEnabledListener)
         adapter.onDetached()
-        adapterSubmitJob?.cancel()
         promptMenu?.dismiss()
         snackbarInstance?.dismiss()
     }
-
-    override val title: String by lazy {
-        context.getString(R.string.clipboard)
-    }
-
-    override fun onCreateBarExtension(): View = ui.extension
 }

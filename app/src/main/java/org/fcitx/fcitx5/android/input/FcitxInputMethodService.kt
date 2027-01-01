@@ -151,7 +151,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     private fun replaceInputView(theme: Theme): InputView {
         val newInputView = InputView(this, fcitx, theme)
         setInputView(newInputView)
-        inputDeviceMgr.setInputView(newInputView)
+        inputDeviceMgr.setInputView(newInputView, capabilityFlags)
         inputView = newInputView
         return newInputView
     }
@@ -614,16 +614,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     }
 
-    private var inputViewLocation = intArrayOf(0, 0)
-
     override fun onComputeInsets(outInsets: Insets) {
-        if (inputDeviceMgr.isVirtualKeyboard) {
-            inputView?.keyboardView?.getLocationInWindow(inputViewLocation)
-            outInsets.apply {
-                contentTopInsets = inputViewLocation[1]
-                visibleTopInsets = inputViewLocation[1]
-                touchableInsets = Insets.TOUCHABLE_INSETS_VISIBLE
-            }
+        val softKeyboard = inputView
+        if (inputDeviceMgr.isVirtualKeyboard && softKeyboard != null) {
+            softKeyboard.computeInsets(outInsets)
         } else {
             val n = decorView.findViewById<View>(android.R.id.navigationBarBackground)?.height ?: 0
             val h = decorView.height - n
@@ -779,11 +773,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         postFcitxJob {
             focus(true)
         }
-        if (inputDeviceMgr.evaluateOnStartInputView(info, this)) {
-            // because onStartInputView will always be called after onStartInput,
-            // editorInfo and capFlags should be up-to-date
-            inputView?.startInput(info, capabilityFlags, restarting)
-        } else {
+        if (!inputDeviceMgr.onStartInputView(info, this, capabilityFlags, restarting)) {
             if (currentInputConnection?.monitorCursorAnchor() != true) {
                 if (!decorLocationUpdated) {
                     updateDecorLocation()
@@ -1084,6 +1074,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     override fun onFinishInput() {
         Timber.d("onFinishInput")
+        inputView?.finishInput()
         postFcitxJob {
             focus(false)
         }

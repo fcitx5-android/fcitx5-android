@@ -13,7 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
-import org.fcitx.fcitx5.android.input.broadcast.PunctuationComponent
+import org.fcitx.fcitx5.android.input.InputState
 import org.fcitx.fcitx5.android.input.dependency.context
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 import org.fcitx.fcitx5.android.input.dependency.theme
@@ -26,7 +26,6 @@ import org.mechdancer.dependency.manager.managedHandler
 import org.mechdancer.dependency.manager.must
 import splitties.dimensions.dp
 import splitties.views.dsl.core.add
-import splitties.views.dsl.core.frameLayout
 import splitties.views.dsl.core.lParams
 import java.util.LinkedList
 
@@ -36,7 +35,7 @@ class PopupComponent :
     private val service by manager.inputMethodService()
     private val context by manager.context()
     private val theme by manager.theme()
-    private val punctuation: PunctuationComponent by manager.must()
+    private val state: InputState by manager.must()
 
     private val showingEntryUi = HashMap<Int, PopupEntryUi>()
     private val dismissJobs = HashMap<Int, Job>()
@@ -64,20 +63,30 @@ class PopupComponent :
     private val rootLocation = intArrayOf(0, 0)
     private val rootBounds: Rect = Rect()
 
-    val root by lazy {
-        context.frameLayout {
-            // we want (0, 0) at top left
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            isClickable = false
-            isFocusable = false
+    val root: FrameLayout by lazy {
+        object : FrameLayout(context) {
+            init {
+                // Popup margins are physical offsets from the top left, even in an RTL locale.
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+            }
 
-            addOnLayoutChangeListener { v, left, top, right, bottom, _, _, _, _ ->
-                val (x, y) = rootLocation.also { v.getLocationInWindow(it) }
-                val width = right - left
-                val height = bottom - top
-                rootBounds.set(x, y, x + width, y + height)
+            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+                super.onLayout(changed, l, t, r, b)
+                for (i in 0 until childCount) {
+                    val child = getChildAt(i)
+                    val x = child.left.coerceIn(0, (width - child.width).coerceAtLeast(0))
+                    val y = child.top.coerceIn(0, (height - child.height).coerceAtLeast(0))
+                    child.offsetLeftAndRight(x - child.left)
+                    child.offsetTopAndBottom(y - child.top)
+                }
             }
         }
+    }
+
+    private fun updateRootBounds() {
+        root.getLocationInWindow(rootLocation)
+        val (x, y) = rootLocation
+        rootBounds.set(x, y, x + root.width, y + root.height)
     }
 
     private fun showPopup(viewId: Int, content: String, bounds: Rect) {
@@ -96,8 +105,8 @@ class PopupComponent :
         }
         popup.root.layoutParams = FrameLayout.LayoutParams(popupWidth, popupHeight).apply {
             // align popup bottom with key border bottom [^1]
-            topMargin = bounds.bottom - popupHeight - keyBottomMargin
-            leftMargin = (bounds.left + bounds.right - popupWidth) / 2
+            topMargin = bounds.bottom - rootBounds.top - popupHeight - keyBottomMargin
+            leftMargin = (bounds.left + bounds.right - popupWidth) / 2 - rootBounds.left
         }
         // make sure that popup.root does not have parent view before adding it under root container
         // it's wired that on some devices it would have a parent view despite it was newly created
@@ -122,8 +131,9 @@ class PopupComponent :
             is KeyDef.Popup.Keyboard.Preset -> {
                 val preset = PopupPreset[keyboard.label] ?: return
                 keys = preset
-                labels = if (keyboard.transformPunctuation && punctuation.enabled) {
-                    Array(keys.size) { punctuation.transform(keys[it]) }
+                val mapping = state.punctuation.value
+                labels = if (keyboard.transformPunctuation && mapping.isNotEmpty()) {
+                    Array(keys.size) { mapping[keys[it]] ?: keys[it] }
                 } else keys
             }
             is KeyDef.Popup.Keyboard.Explicit -> {
@@ -236,10 +246,19 @@ class PopupComponent :
             when (this) {
                 is PopupAction.ChangeFocusAction -> outResult = changeFocus(viewId, x, y)
                 is PopupAction.DismissAction -> dismissPopup(viewId)
-                is PopupAction.PreviewAction -> showPopup(viewId, content, bounds)
+                is PopupAction.PreviewAction -> {
+                    updateRootBounds()
+                    showPopup(viewId, content, bounds)
+                }
                 is PopupAction.PreviewUpdateAction -> updatePopup(viewId, content)
-                is PopupAction.ShowKeyboardAction -> showKeyboard(viewId, keyboard, bounds)
-                is PopupAction.ShowMenuAction -> showMenu(viewId, menu, bounds)
+                is PopupAction.ShowKeyboardAction -> {
+                    updateRootBounds()
+                    showKeyboard(viewId, keyboard, bounds)
+                }
+                is PopupAction.ShowMenuAction -> {
+                    updateRootBounds()
+                    showMenu(viewId, menu, bounds)
+                }
                 is PopupAction.TriggerAction -> outAction = triggerFocused(viewId)
             }
         }

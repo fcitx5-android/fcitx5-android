@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * SPDX-FileCopyrightText: Copyright 2021-2023 Fcitx5 for Android Contributors
+ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
  */
 package org.fcitx.fcitx5.android.input.wm
 
@@ -9,78 +9,57 @@ import android.view.View
 import androidx.transition.Fade
 import androidx.transition.Slide
 import androidx.transition.Transition
+import kotlinx.coroutines.CoroutineScope
 import org.fcitx.fcitx5.android.input.dependency.context
 import org.mechdancer.dependency.Dependent
-import org.mechdancer.dependency.IUniqueComponent
 import org.mechdancer.dependency.ScopeEvent
 import org.mechdancer.dependency.manager.DependencyManager
-import kotlin.reflect.KClass
 
-sealed class InputWindow : Dependent {
+sealed interface WindowId {
+    data object Keyboard : WindowId
+    data object Clipboard : WindowId
+    data object TextEditing : WindowId
+    data object StatusArea : WindowId
+    data object EditorInfo : WindowId
+    data object ExpandedCandidates : WindowId
+    enum class Picker : WindowId { Symbol, Emoji, Emoticon }
+}
 
-    protected val manager: DependencyManager = DependencyManager()
+enum class Retention { Retained, Transient }
 
+sealed interface Decoration {
+    data object InputBar : Decoration
+    class TitleBar(val title: String, val actions: View? = null) : Decoration
+    class Custom(val view: View) : Decoration
+}
+
+class WindowContent(val body: View, val decoration: Decoration = Decoration.InputBar)
+
+abstract class InputWindow : Dependent {
+    protected val manager = DependencyManager()
     protected val context by manager.context()
-
-    /**
-     * Animation when the window is added to the layout
-     */
-    open fun enterAnimation(lastWindow: InputWindow): Transition? = Slide().apply {
-        slideEdge = Gravity.TOP
-    }
-
-    /**
-     * Animation when the window is removed from the layout
-     */
-    open fun exitAnimation(nextWindow: InputWindow): Transition? = Fade()
-
-    /**
-     * After the window was set up in dynamic scope
-     */
-    abstract fun onCreateView(): View
-
-    /**
-     * After the view was added to window manager's layout
-     */
-    abstract fun onAttached()
-
-    /**
-     * Before the view is removed from window manager's layout
-     */
-    abstract fun onDetached()
 
     final override fun handle(scopeEvent: ScopeEvent) = manager.handle(scopeEvent)
 
-    abstract class SimpleInputWindow<T : SimpleInputWindow<T>> : IUniqueComponent<T>,
-        InputWindow() {
+    // Several retained pickers share a class but must coexist in DynamicScope.
+    final override fun equals(other: Any?) = this === other
+    final override fun hashCode() = System.identityHashCode(this)
 
-        override val type: KClass<out IUniqueComponent<*>> by lazy { defaultType() }
+    /** Controls reuse after replacement. Temporarily hiding the IME keeps either kind of window mounted. */
+    open val retention = Retention.Transient
 
-        override fun equals(other: Any?): Boolean = defaultEquals(other)
+    open fun enterAnimation(lastWindow: InputWindow): Transition? = Slide(Gravity.TOP)
+    open fun exitAnimation(nextWindow: InputWindow): Transition? = Fade()
 
-        override fun hashCode(): Int = defaultHashCode()
+    /** Called once per instance, after registration in the dependency scope and before mounting. */
+    abstract fun createContent(): WindowContent
 
-        override fun toString(): String = javaClass.name
-    }
+    /** Called with a fresh [scope] after mounting, or with [resuming] true if the views stayed mounted. */
+    open fun onShow(scope: CoroutineScope, resuming: Boolean) {}
 
-    abstract class ExtendedInputWindow<T : ExtendedInputWindow<T>> : IUniqueComponent<T>,
-        InputWindow() {
+    /** Called after cancelling the visible scope, while the body and decoration are still mounted. */
+    open fun onHide() {}
 
-        open val showTitle: Boolean = true
-
-        open val title: String = ""
-
-        open fun onCreateBarExtension(): View? {
-            return null
-        }
-
-        override val type: KClass<out IUniqueComponent<*>> by lazy { defaultType() }
-
-        override fun equals(other: Any?): Boolean = defaultEquals(other)
-
-        override fun hashCode(): Int = defaultHashCode()
-
-        override fun toString(): String = javaClass.name
-
-    }
+    /** Called once before leaving the dependency scope, even if the window was already hidden. */
+    open fun onDestroy() {}
 }

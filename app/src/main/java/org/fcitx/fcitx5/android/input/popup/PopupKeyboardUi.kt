@@ -197,9 +197,8 @@ class PopupKeyboardUi(
     }
 
     override fun onChangeFocus(x: Float, y: Float): Boolean {
-        // move to next row when gesture moves above 30% from bottom of current row
-        var newRow = rowCount - (y / keyHeight - 0.2).roundToInt()
-        // move to next column when gesture moves out of current column
+        // Rows are stored bottom first, but touch coordinates start at the top.
+        var newRow = rowCount - 1 - floor(y / keyHeight).toInt()
         var newColumn = floor(x / keyWidth).toInt()
         // retain focus when gesture moves between ±2 rows/columns of range
         if (newRow < -2 || newRow > rowCount + 1 || newColumn < -2 || newColumn > columnCount + 1) {

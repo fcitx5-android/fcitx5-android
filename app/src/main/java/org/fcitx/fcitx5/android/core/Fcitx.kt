@@ -50,6 +50,10 @@ class Fcitx(private val context: Context) : FcitxAPI, FcitxLifecycleOwner {
     override var inputPanelCached = FcitxEvent.InputPanelEvent.Data()
         private set
 
+    @Volatile
+    override var candidateListCached: FcitxEvent.CandidateListEvent.Data? = null
+        private set
+
     // TODO: custom log rule
     override fun setLogRule(verbose: Boolean) {
         setupLogStream(verbose)
@@ -168,7 +172,10 @@ class Fcitx(private val context: Context) : FcitxAPI, FcitxLifecycleOwner {
     override suspend fun activate(uid: Int, pkgName: String) =
         withFcitxContext { activateInputContext(uid, pkgName) }
 
-    override suspend fun deactivate(uid: Int) = withFcitxContext { deactivateInputContext(uid) }
+    override suspend fun deactivate(uid: Int) = withFcitxContext {
+        deactivateInputContext(uid)
+        candidateListCached = null
+    }
     override suspend fun setCapFlags(flags: CapabilityFlags) =
         withFcitxContext { setCapabilityFlags(flags.toLong()) }
 
@@ -525,6 +532,8 @@ class Fcitx(private val context: Context) : FcitxAPI, FcitxLifecycleOwner {
             }
             is FcitxEvent.ClientPreeditEvent -> clientPreeditCached = event.data
             is FcitxEvent.InputPanelEvent -> inputPanelCached = event.data
+            is FcitxEvent.CandidateListEvent -> candidateListCached = event.data
+            is FcitxEvent.PagedCandidateEvent -> candidateListCached = null
             else -> {}
         }
     }
@@ -562,6 +571,7 @@ class Fcitx(private val context: Context) : FcitxAPI, FcitxLifecycleOwner {
         }
         lifecycleRegistry.postEvent(FcitxLifecycle.Event.ON_STOPPED)
         unregisterFcitxEventHandler(::handleFcitxEvent)
+        candidateListCached = null
         // clear addon graph
         addonGraph = null
         addonReverseDependencies.clear()

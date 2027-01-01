@@ -1,167 +1,198 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * SPDX-FileCopyrightText: Copyright 2021-2023 Fcitx5 for Android Contributors
+ * SPDX-FileCopyrightText: Copyright 2021-2026 Fcitx5 for Android Contributors
  */
 package org.fcitx.fcitx5.android.input.wm
 
-import android.view.View
-import android.widget.FrameLayout
-import androidx.transition.Transition
+import android.inputmethodservice.InputMethodService
+import androidx.lifecycle.lifecycleScope
 import androidx.transition.TransitionManager
 import androidx.transition.TransitionSet
-import org.fcitx.fcitx5.android.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
-import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
-import org.fcitx.fcitx5.android.input.broadcast.InputBroadcaster
+import org.fcitx.fcitx5.android.input.InputState
+import org.fcitx.fcitx5.android.input.bar.KawaiiBarComponent
+import org.fcitx.fcitx5.android.input.bar.ui.TitleUi
 import org.fcitx.fcitx5.android.input.dependency.UniqueViewComponent
 import org.fcitx.fcitx5.android.input.dependency.context
+import org.fcitx.fcitx5.android.input.dependency.inputMethodService
+import org.fcitx.fcitx5.android.input.dependency.inputView
+import org.fcitx.fcitx5.android.input.dependency.theme
+import org.fcitx.fcitx5.android.input.popup.PopupComponent
 import org.mechdancer.dependency.DynamicScope
 import org.mechdancer.dependency.manager.must
 import org.mechdancer.dependency.minusAssign
 import org.mechdancer.dependency.plusAssign
 import splitties.views.dsl.core.add
-import splitties.views.dsl.core.frameLayout
 import splitties.views.dsl.core.lParams
 import splitties.views.dsl.core.matchParent
-import timber.log.Timber
 
-class InputWindowManager : UniqueViewComponent<InputWindowManager, FrameLayout>(),
-    InputBroadcastReceiver {
-
+class InputWindowManager(
+    private val scope: DynamicScope,
+    private val factory: (WindowId) -> InputWindow
+) : UniqueViewComponent<InputWindowManager, WindowHost>() {
+    private val state: InputState by manager.must()
     private val context by manager.context()
-    private val broadcaster: InputBroadcaster by manager.must()
-    private lateinit var scope: DynamicScope
-
-    private val essentialWindows = mutableMapOf<EssentialWindow.Key, Pair<InputWindow, View?>>()
-
-    private var currentWindow: InputWindow? = null
-    private var currentView: View? = null
-
+    private val theme by manager.theme()
+    private val service by manager.inputMethodService()
+    private val inputView by manager.inputView()
+    private val bar: KawaiiBarComponent by manager.must()
+    private val popup: PopupComponent by manager.must()
     private val disableAnimation by AppPrefs.getInstance().advanced.disableAnimation
 
-    private fun prepareAnimation(
-        exitAnimation: Transition?,
-        enterAnimation: Transition?,
-        remove: View,
-        add: View
-    ) {
-        if (disableAnimation)
-            return
-        enterAnimation?.addTarget(add)
-        exitAnimation?.addTarget(remove)
-        TransitionManager.beginDelayedTransition(view, TransitionSet().apply {
-            enterAnimation?.let { addTransition(it) }
-            exitAnimation?.let { addTransition(it) }
+    override val view by lazy { WindowHost(context, theme, popup.root) }
+
+    fun bind(scope: CoroutineScope) = view.bind(scope, state)
+
+    fun computeInsets(out: InputMethodService.Insets) = view.computeInsets(out)
+
+    private val title by lazy {
+        TitleUi(context, theme).apply {
+            setReturnButtonOnClickListener { show(WindowId.Keyboard) }
+        }
+    }
+
+    private class Entry(val id: WindowId, val window: InputWindow, val content: WindowContent)
+
+    private val retained = mutableMapOf<WindowId, Entry>()
+    private var mounted: Entry? = null
+    private var visibleScope: CoroutineScope? = null
+    private val _destination = MutableStateFlow<WindowId>(WindowId.Keyboard)
+    val destination = _destination.asStateFlow()
+    private val selected get() = destination.value
+    private var visible = false
+    private var updating = false
+    private var destroyed = false
+
+    fun show(id: WindowId) {
+        _destination.value = id
+        update()
+    }
+
+    // Defer hierarchy changes until touch dispatch finishes, but never outlive the source window.
+    fun navigateAfterGesture(destination: () -> WindowId) {
+        visibleScope?.launch(Dispatchers.Main) { show(destination()) }
+    }
+
+    fun setVisible(value: Boolean) {
+        visible = value
+        update()
+    }
+
+    fun destroy() {
+        destroyed = true
+        update()
+    }
+
+    // onShow may immediately navigate again, e.g. a replayed empty candidate list.
+    private fun update() {
+        if (updating) return
+        updating = true
+        try {
+            while (true) {
+                val old = mounted
+                if (visibleScope != null && (!visible || destroyed || old?.id != selected)) {
+                    hide(checkNotNull(old))
+                    continue
+                }
+                if (destroyed) {
+                    if (old != null) unmount(old)
+                    retained.values.forEach { release(it.window) }
+                    retained.clear()
+                    return
+                }
+                if (old != null && old.id != selected) {
+                    if (visible) {
+                        val next = obtain(selected)
+                        prepareAnimation(old, next)
+                        val keepBar = old.content.decoration === Decoration.InputBar &&
+                                next.content.decoration === Decoration.InputBar
+                        unmount(old, keepBar)
+                        mount(next)
+                    } else {
+                        unmount(old)
+                    }
+                } else if (visible && old == null) {
+                    mount(obtain(selected))
+                } else if (visible && visibleScope == null) {
+                    start(checkNotNull(old), resuming = true)
+                } else return
+            }
+        } finally {
+            updating = false
+        }
+    }
+
+    private fun obtain(id: WindowId): Entry = retained[id] ?: run {
+        val window = factory(id)
+        scope += window
+        val entry = Entry(id, window, window.createContent())
+        if (window.retention == Retention.Retained) retained[id] = entry
+        entry
+    }
+
+    private fun mount(entry: Entry) {
+        val decoration = when (val d = entry.content.decoration) {
+            Decoration.InputBar -> bar.view
+            is Decoration.Custom -> d.view
+            is Decoration.TitleBar -> title.apply {
+                setTitle(d.title)
+                d.actions?.let { addExtension(it) }
+            }.root
+        }
+        if (decoration.parent !== view.decoration) {
+            view.decoration.apply { add(decoration, lParams(matchParent, matchParent)) }
+        }
+        view.content.apply { add(entry.content.body, lParams(matchParent, matchParent)) }
+        mounted = entry
+        start(entry, resuming = false)
+    }
+
+    private fun start(entry: Entry, resuming: Boolean) {
+        val parent = service.lifecycleScope.coroutineContext
+        val work = CoroutineScope(parent + SupervisorJob(parent[Job]))
+        visibleScope = work
+        entry.window.onShow(work, resuming)
+    }
+
+    private fun hide(entry: Entry) {
+        view.cancelPendingInputEvents()
+        popup.dismissAll()
+        inputView.dismissCandidateActionMenu()
+        visibleScope?.cancel()
+        visibleScope = null
+        entry.window.onHide()
+    }
+
+    private fun unmount(entry: Entry, keepBar: Boolean = false) {
+        view.content.removeView(entry.content.body)
+        if (!keepBar) view.decoration.removeAllViews()
+        if (entry.content.decoration is Decoration.TitleBar) title.removeExtension()
+        mounted = null
+        if (entry.window.retention == Retention.Transient) release(entry.window)
+    }
+
+    private fun release(window: InputWindow) {
+        window.onDestroy()
+        scope -= window
+    }
+
+    private fun prepareAnimation(old: Entry, next: Entry) {
+        if (disableAnimation) return
+        val exit = old.window.exitAnimation(next.window)
+        val enter = next.window.enterAnimation(old.window)
+        if (exit == null && enter == null) return
+        TransitionManager.beginDelayedTransition(view.content, TransitionSet().apply {
+            enter?.let { addTransition(it.addTarget(next.content.body)) }
+            exit?.let { addTransition(it.addTarget(old.content.body)) }
             duration = 100
         })
     }
-
-    /**
-     * Associate essential window with its key and add it to scope
-     * If [createView] is `true`, the view will be created immediately.
-     * Otherwise, it will be created on first attach
-     */
-    fun <R> addEssentialWindow(
-        window: R,
-        createView: Boolean = false
-    ) where R : InputWindow, R : EssentialWindow {
-        if (window.key in essentialWindows) {
-            if (essentialWindows[window.key]!!.first === window)
-                Timber.d("Skip adding essential window $window")
-            else
-                throw IllegalStateException("${window.key} is already occupied")
-        }
-        scope += window
-        val view = if (createView) window.onCreateView() else null
-        essentialWindows[window.key] = window to view
-    }
-
-    fun getEssentialWindow(windowKey: EssentialWindow.Key) =
-        essentialWindows[windowKey]?.first
-            ?: throw IllegalArgumentException("Unable to find essential window associated with $windowKey")
-
-    /**
-     * Attach an essential window by key
-     * IMPORTANT: the window key must be known,
-     * i.e. the essential window should be added first via [addEssentialWindow].
-     * Moreover, [attachWindow] can also add the essential window with key.
-     */
-    fun attachWindow(windowKey: EssentialWindow.Key) {
-        essentialWindows[windowKey]?.let { (window, _) ->
-            attachWindow(window)
-        } ?: throw IllegalStateException("$windowKey is not a known essential window key")
-    }
-
-    /**
-     * Remove an essential window
-     */
-    fun removeEssentialWindow(windowKey: EssentialWindow.Key) {
-        val (window, _) = essentialWindows[windowKey]
-            ?: throw IllegalStateException("$windowKey is not a known essential window key")
-        if (currentWindow === window)
-            throw IllegalStateException("$windowKey cannot be removed when it's active")
-        // remove from scope
-        scope -= window
-        // remove from map
-        essentialWindows.remove(windowKey)
-    }
-
-    /**
-     * Attach a new window, removing the old one
-     * This function initialize the view for windows and save it for essential windows.
-     * [attachWindow] includes the operation done by [addEssentialWindow].
-     */
-    fun attachWindow(window: InputWindow) {
-        if (window === currentWindow)
-            Timber.d("Skip attaching $window")
-        val newView = if (window is EssentialWindow) {
-            // keep the view for essential windows
-            essentialWindows[window.key]?.second ?: window.onCreateView()
-                .also { essentialWindows[window.key] = window to it }
-        } else {
-            // add the new window to scope, except essential windows (they are always in scope)
-            scope += window
-            window.onCreateView()
-        }
-        if (currentWindow != null) {
-            val oldWindow = currentWindow!!
-            val oldView = currentView!!
-            prepareAnimation(
-                oldWindow.exitAnimation(window),
-                window.enterAnimation(oldWindow),
-                oldView,
-                newView
-            )
-            // notify the window that it will be detached
-            oldWindow.onDetached()
-            // remove the old window from layout
-            view.removeView(oldView)
-            // broadcast the old window was removed from layout
-            broadcaster.onWindowDetached(oldWindow)
-            Timber.d("Detach $oldWindow")
-            // finally remove the old window from scope only if it's not an essential window,
-            if (oldWindow !is EssentialWindow)
-                scope -= oldWindow
-        }
-        // call before attached for essential window
-        if (window is EssentialWindow)
-            window.beforeAttached()
-        // add the new window to layout
-        view.apply { add(newView, lParams(matchParent, matchParent)) }
-        currentView = newView
-        Timber.d("Attach $window")
-        // notify the window it was attached
-        window.onAttached()
-        currentWindow = window
-        // broadcast the new window was added to layout
-        broadcaster.onWindowAttached(window)
-    }
-
-    override val view: FrameLayout by lazy { context.frameLayout(R.id.input_window) }
-
-    override fun onScopeSetupFinished(scope: DynamicScope) {
-        this.scope = scope
-    }
-
-    fun isAttached(window: InputWindow) = currentWindow === window
 }

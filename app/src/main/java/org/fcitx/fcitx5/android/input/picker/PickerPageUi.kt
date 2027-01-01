@@ -175,6 +175,7 @@ class PickerPageUi(
     fun setItems(items: List<String>) {
         keyViews.forEachIndexed { i, keyView ->
             keyView.apply {
+                cancelGestures()
                 if (i >= items.size) {
                     isEnabled = false
                     mainText.text = ""
@@ -194,6 +195,7 @@ class PickerPageUi(
     fun setItems(items: List<String>, policy: PickerPolicy) {
         keyViews.forEachIndexed { i, keyView ->
             keyView.apply {
+                cancelGestures()
                 if (i >= items.size) {
                     isEnabled = false
                     mainText.text = ""
@@ -225,12 +227,16 @@ class PickerPageUi(
                                 false
                             }
                             CustomGestureView.GestureType.Move -> {
-                                onPopupChangeFocus(view.id, event.x, event.y)
+                                onPopupChangeFocus(view, event.x, event.y)
                             }
                             CustomGestureView.GestureType.Up -> {
                                 onPopupTrigger(view.id).also {
                                     onPopupAction(PopupAction.DismissAction(view.id))
                                 }
+                            }
+                            CustomGestureView.GestureType.Cancel -> {
+                                onPopupAction(PopupAction.DismissAction(view.id))
+                                false
                             }
                         }
                     }
@@ -248,27 +254,15 @@ class PickerPageUi(
     }
 
     private fun onItemLongClick(view: KeyView, popup: KeyDef.Popup.Keyboard) {
-        if (!popupOnKeyPress) {
-            // in case "popup on keypress" is disabled, popup keyboard need to know
-            // the actual bounds on press. see [^1] as well
-            view.updateBounds()
-        }
         onPopupAction(PopupAction.ShowKeyboardAction(view.id, popup, view.bounds))
     }
 
     private fun onPopupShow(view: KeyView, item: String) {
-        if (!popupOnKeyPress) return
-        // [^1]: bounds is first calculated in KeyView's onLayout(), it
-        // not in screen viewport at the time of layout.
-        // e.g. it's inside the next page of ViewPager
-        // so update bounds when it's pressed
-        view.updateBounds()
-        onPopupAction(PopupAction.PreviewAction(view.id, item, view.bounds))
-        return
+        if (popupOnKeyPress) onPopupAction(PopupAction.PreviewAction(view.id, item, view.bounds))
     }
 
-    private fun onPopupChangeFocus(viewId: Int, x: Float, y: Float): Boolean {
-        val changeFocusAction = PopupAction.ChangeFocusAction(viewId, x, y)
+    private fun onPopupChangeFocus(view: KeyView, x: Float, y: Float): Boolean {
+        val changeFocusAction = view.popupFocus(x, y)
         onPopupAction(changeFocusAction)
         return changeFocusAction.outResult
     }

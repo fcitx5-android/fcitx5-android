@@ -9,6 +9,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesMode
 import org.fcitx.fcitx5.android.utils.isTypeNull
@@ -20,8 +21,10 @@ class InputDeviceManager(private val onChange: (Boolean) -> Unit) {
 
     private fun setupInputViewEvents(isVirtual: Boolean) {
         val iv = inputView ?: return
+        if (!isVirtual) iv.setWindowsVisible(false)
         iv.handleEvents = isVirtual
         iv.visibility = if (isVirtual) View.VISIBLE else View.GONE
+        if (isVirtual && startedInputView) iv.setWindowsVisible(true)
     }
 
     private fun setupCandidatesViewEvents(isVirtual: Boolean) {
@@ -51,9 +54,12 @@ class InputDeviceManager(private val onChange: (Boolean) -> Unit) {
             onChange(value)
         }
 
-    fun setInputView(inputView: InputView) {
+    fun setInputView(inputView: InputView, flags: CapabilityFlags) {
         this.inputView = inputView
-        setupInputViewEvents(this.isVirtualKeyboard)
+        if (startedInputView) {
+            inputView.service.currentInputEditorInfo?.let { inputView.startInput(it, flags) }
+        }
+        setupInputViewEvents(isVirtualKeyboard)
     }
 
     fun setCandidatesView(candidatesView: CandidatesView) {
@@ -73,14 +79,22 @@ class InputDeviceManager(private val onChange: (Boolean) -> Unit) {
     /**
      * @return should use virtual keyboard
      */
-    fun evaluateOnStartInputView(info: EditorInfo, service: FcitxInputMethodService): Boolean {
-        startedInputView = true
+    fun onStartInputView(
+        info: EditorInfo,
+        service: FcitxInputMethodService,
+        flags: CapabilityFlags,
+        restarting: Boolean
+    ): Boolean {
         isNullInputType = info.isTypeNull()
+        // Apply the editor before resuming a suspended destination, even on physical input.
+        inputView?.startInput(info, flags, restarting)
         isVirtualKeyboard = when (candidatesViewMode) {
             FloatingCandidatesMode.SystemDefault -> service.superEvaluateInputViewShown()
             FloatingCandidatesMode.InputDevice -> isVirtualKeyboard
             FloatingCandidatesMode.Disabled -> true
         }
+        startedInputView = true
+        if (isVirtualKeyboard) inputView?.setWindowsVisible(true)
         return isVirtualKeyboard
     }
 
@@ -153,5 +167,6 @@ class InputDeviceManager(private val onChange: (Boolean) -> Unit) {
 
     fun onFinishInputView() {
         startedInputView = false
+        inputView?.setWindowsVisible(false)
     }
 }

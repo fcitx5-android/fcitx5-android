@@ -67,14 +67,16 @@ abstract class CandidateTabActionsAdapter(val theme: Theme, val indicatorStyle: 
             private set
 
         fun update(tab: CandidateAction) {
+            if (tabAction != tab) ui.root.cancelGestures()
             tabAction = tab
             ui.update(tab)
             ui.root.setOnClickListener {
-                onTriggerTabAction(tab.id)
+                if (bindingAdapterPosition != RecyclerView.NO_POSITION) onTriggerTabAction(tab.id)
             }
         }
 
         fun clear() {
+            ui.root.cancelGestures()
             tabAction = null
             ui.root.setOnClickListener(null)
         }

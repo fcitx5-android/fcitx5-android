@@ -4,7 +4,6 @@
  */
 package org.fcitx.fcitx5.android.input.bar
 
-import android.graphics.Color
 import android.os.Build
 import android.util.Size
 import android.view.KeyEvent
@@ -19,60 +18,47 @@ import android.widget.ViewAnimator
 import android.widget.inline.InlineContentView
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
-import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.CapabilityFlag
-import org.fcitx.fcitx5.android.core.CapabilityFlags
-import org.fcitx.fcitx5.android.core.FcitxEvent.CandidateListEvent
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardManager
 import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardEntry
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
-import org.fcitx.fcitx5.android.data.theme.ThemeManager
-import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.State.ClickToAttachWindow
-import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.State.ClickToDetachWindow
-import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.State.Hidden
+import org.fcitx.fcitx5.android.input.InputState
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarStateMachine.BooleanKey.CandidateEmpty
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarStateMachine.BooleanKey.PreeditEmpty
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarStateMachine.TransitionEvent.CandidatesUpdated
-import org.fcitx.fcitx5.android.input.bar.KawaiiBarStateMachine.TransitionEvent.ExtendedWindowAttached
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarStateMachine.TransitionEvent.PreeditUpdated
-import org.fcitx.fcitx5.android.input.bar.KawaiiBarStateMachine.TransitionEvent.WindowDetached
 import org.fcitx.fcitx5.android.input.bar.ui.CandidateUi
 import org.fcitx.fcitx5.android.input.bar.ui.IdleUi
-import org.fcitx.fcitx5.android.input.bar.ui.TitleUi
 import org.fcitx.fcitx5.android.input.bar.ui.ToolButton
-import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
-import org.fcitx.fcitx5.android.input.candidates.expanded.ExpandedCandidateStyle
-import org.fcitx.fcitx5.android.input.candidates.expanded.window.FlexboxExpandedCandidateWindow
-import org.fcitx.fcitx5.android.input.candidates.expanded.window.GridExpandedCandidateWindow
+import org.fcitx.fcitx5.android.input.candidates.CandidateController
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateComponent
-import org.fcitx.fcitx5.android.input.clipboard.ClipboardWindow
 import org.fcitx.fcitx5.android.input.dependency.UniqueViewComponent
 import org.fcitx.fcitx5.android.input.dependency.context
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 import org.fcitx.fcitx5.android.input.dependency.theme
-import org.fcitx.fcitx5.android.input.editing.TextEditingWindow
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener
 import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView
-import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
+import org.fcitx.fcitx5.android.input.keyboard.KeyboardLayoutManager
 import org.fcitx.fcitx5.android.input.popup.PopupComponent
-import org.fcitx.fcitx5.android.input.status.StatusAreaWindow
-import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
+import org.fcitx.fcitx5.android.input.wm.WindowId
 import org.fcitx.fcitx5.android.utils.AppUtil
 import org.fcitx.fcitx5.android.utils.InputMethodUtil
-import org.mechdancer.dependency.DynamicScope
 import org.mechdancer.dependency.manager.must
 import splitties.bitflags.hasFlag
 import splitties.dimensions.dp
-import splitties.views.backgroundColor
 import splitties.views.dsl.core.add
 import splitties.views.dsl.core.lParams
 import splitties.views.dsl.core.matchParent
@@ -84,8 +70,11 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.min
 
-class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(),
-    InputBroadcastReceiver {
+class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>() {
+
+    private val state: InputState by manager.must()
+    private val candidates: CandidateController by manager.must()
+    private val layouts: KeyboardLayoutManager by manager.must()
 
     private val context by manager.context()
     private val theme by manager.theme()
@@ -100,18 +89,19 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     private val clipboardSuggestion = prefs.clipboard.clipboardSuggestion
     private val clipboardItemTimeout = prefs.clipboard.clipboardItemTimeout
     private val clipboardMaskSensitive by prefs.clipboard.clipboardMaskSensitive
-    private val expandedCandidateStyle by prefs.keyboard.expandedCandidateStyle
     private val expandToolbarByDefault by prefs.keyboard.expandToolbarByDefault
     private val toolbarNumRowOnPassword by prefs.keyboard.toolbarNumRowOnPassword
     private val showVoiceInputButton by prefs.keyboard.showVoiceInputButton
     private val preferredVoiceInput by prefs.keyboard.preferredVoiceInput
 
+    private lateinit var barScope: CoroutineScope
+    private var inlineSuggestionJob: Job? = null
     private var clipboardTimeoutJob: Job? = null
 
     private var isClipboardFresh: Boolean = false
     private var isInlineSuggestionPresent: Boolean = false
     private var isCapabilityFlagsPassword: Boolean = false
-    private var isKeyboardLayoutNumber: Boolean = false
+    private val isKeyboardLayoutNumber get() = layouts.isNumber.value
     private var isToolbarManuallyToggled: Boolean = false
 
     private enum class NumberRowState { Auto, ForceShow, ForceHide }
@@ -122,7 +112,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     private val onClipboardUpdateListener =
         ClipboardManager.OnClipboardUpdateListener {
             if (!clipboardSuggestion.getValue()) return@OnClipboardUpdateListener
-            service.lifecycleScope.launch {
+            barScope.launch {
                 if (it.text.isEmpty()) {
                     isClipboardFresh = false
                 } else {
@@ -166,7 +156,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         val timeout = clipboardItemTimeout.getValue() * 1000L
         // never transition to ClipboardTimedOut state when timeout < 0
         if (timeout < 0L) return
-        clipboardTimeoutJob = service.lifecycleScope.launch {
+        clipboardTimeoutJob = barScope.launch {
             delay(timeout)
             isClipboardFresh = false
             clipboardTimeoutJob = null
@@ -244,6 +234,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                     v.iconRotation = 0f
                     return@OnGestureListener handled
                 }
+                CustomGestureView.GestureType.Cancel -> v.iconRotation = 0f
                 else -> {}
             }
         }
@@ -298,13 +289,13 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                     service.sendCombinationKeyEvents(KeyEvent.KEYCODE_Z, ctrl = true, shift = true)
                 }
                 cursorMoveButton.setOnClickListener {
-                    windowManager.attachWindow(TextEditingWindow())
+                    windowManager.show(WindowId.TextEditing)
                 }
                 clipboardButton.setOnClickListener {
-                    windowManager.attachWindow(ClipboardWindow())
+                    windowManager.show(WindowId.Clipboard)
                 }
                 moreButton.setOnClickListener {
-                    windowManager.attachWindow(StatusAreaWindow())
+                    windowManager.show(WindowId.StatusArea)
                 }
             }
             clipboardUi.suggestionView.apply {
@@ -343,82 +334,57 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         }
     }
 
-    private val titleUi by lazy {
-        TitleUi(context, theme)
-    }
-
     private val barStateMachine = KawaiiBarStateMachine.new {
-        switchUiByState(it)
+        if (view.displayedChild != it.ordinal) view.displayedChild = it.ordinal
     }
 
-    val expandButtonStateMachine = ExpandButtonStateMachine.new {
-        when (it) {
-            ClickToAttachWindow -> {
-                setExpandButtonToAttach()
-                setExpandButtonEnabled(true)
-            }
-            ClickToDetachWindow -> {
-                setExpandButtonToDetach()
-                setExpandButtonEnabled(true)
-            }
-            Hidden -> {
-                setExpandButtonEnabled(false)
-            }
+    private fun updateExpandButton(target: WindowId?) {
+        val button = candidateUi.expandButton
+        if (target == null) {
+            button.visibility = View.INVISIBLE
+            button.setOnClickListener(null)
+            return
         }
-    }
-
-    // set expand candidate button to create expand candidate
-    private fun setExpandButtonToAttach() {
-        candidateUi.expandButton.setOnClickListener {
-            windowManager.attachWindow(
-                when (expandedCandidateStyle) {
-                    ExpandedCandidateStyle.Grid -> GridExpandedCandidateWindow()
-                    ExpandedCandidateStyle.Flexbox -> FlexboxExpandedCandidateWindow()
-                }
-            )
-        }
-        candidateUi.expandButton.setIcon(R.drawable.ic_baseline_expand_more_24)
-        candidateUi.expandButton.contentDescription = context.getString(R.string.expand_candidates_list)
-    }
-
-    // set expand candidate button to close expand candidate
-    private fun setExpandButtonToDetach() {
-        candidateUi.expandButton.setOnClickListener {
-            windowManager.attachWindow(KeyboardWindow)
-        }
-        candidateUi.expandButton.setIcon(R.drawable.ic_baseline_expand_less_24)
-        candidateUi.expandButton.contentDescription = context.getString(R.string.hide_candidates_list)
-    }
-
-    // should be used with setExpandButtonToAttach or setExpandButtonToDetach
-    private fun setExpandButtonEnabled(enabled: Boolean) {
-        candidateUi.expandButton.visibility = if (enabled) View.VISIBLE else View.INVISIBLE
-    }
-
-    private fun switchUiByState(state: KawaiiBarStateMachine.State) {
-        val index = state.ordinal
-        if (view.displayedChild == index) return
-        val new = view.getChildAt(index)
-        if (new != titleUi.root) {
-            titleUi.setReturnButtonOnClickListener { }
-            titleUi.setTitle("")
-            titleUi.removeExtension()
-        }
-        view.displayedChild = index
+        val expanding = target == WindowId.ExpandedCandidates
+        button.setIcon(
+            if (expanding) R.drawable.ic_baseline_expand_more_24
+            else R.drawable.ic_baseline_expand_less_24
+        )
+        button.contentDescription = context.getString(
+            if (expanding) R.string.expand_candidates_list else R.string.hide_candidates_list
+        )
+        button.setOnClickListener { windowManager.show(target) }
+        button.visibility = View.VISIBLE
     }
 
     override val view by lazy {
         ViewAnimator(context).apply {
-            backgroundColor =
-                if (ThemeManager.prefs.keyBorder.getValue()) Color.TRANSPARENT
-                else theme.barColor
             add(idleUi.root, lParams(matchParent, matchParent))
             add(candidateUi.root, lParams(matchParent, matchParent))
-            add(titleUi.root, lParams(matchParent, matchParent))
         }
     }
 
-    override fun onScopeSetupFinished(scope: DynamicScope) {
+    fun bind(scope: CoroutineScope) {
+        barScope = scope
+        scope.launch { state.editor.filterNotNull().collect(::startInput) }
+        scope.launch { layouts.isNumber.collect { evalIdleUiState() } }
+        scope.launch {
+            state.preeditEmpty.collect { barStateMachine.push(PreeditUpdated, PreeditEmpty to it) }
+        }
+        scope.launch {
+            candidates.candidates.collect {
+                barStateMachine.push(CandidatesUpdated, CandidateEmpty to it.data.candidates.isEmpty())
+            }
+        }
+        scope.launch {
+            combine(candidates.hasMore, windowManager.destination) { more, destination ->
+                when {
+                    destination == WindowId.ExpandedCandidates -> WindowId.Keyboard
+                    more -> WindowId.ExpandedCandidates
+                    else -> null
+                }
+            }.distinctUntilChanged().collect(::updateExpandButton)
+        }
         ClipboardManager.lastEntry?.let {
             val now = System.currentTimeMillis()
             val clipboardTimeout = clipboardItemTimeout.getValue() * 1000L
@@ -431,11 +397,13 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         clipboardItemTimeout.registerOnChangeListener(onClipboardTimeoutUpdateListener)
     }
 
-    override fun onStartInput(info: EditorInfo, capFlags: CapabilityFlags) {
+    private fun startInput(editor: InputState.Editor) {
+        inlineSuggestionJob?.cancel()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            idleUi.privateMode(info.imeOptions.hasFlag(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING))
+            idleUi.privateMode(editor.imeOptions.hasFlag(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING))
         }
-        isCapabilityFlagsPassword = toolbarNumRowOnPassword && capFlags.has(CapabilityFlag.Password)
+        val password = editor.flags.has(CapabilityFlag.Password)
+        isCapabilityFlagsPassword = toolbarNumRowOnPassword && password
         isInlineSuggestionPresent = false
         numberRowState = NumberRowState.Auto
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -443,7 +411,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         }
         voiceInputSubtype = InputMethodUtil.findVoiceSubtype(preferredVoiceInput)
         val shouldShowVoiceInput =
-            showVoiceInputButton && voiceInputSubtype != null && !capFlags.has(CapabilityFlag.Password)
+            showVoiceInputButton && voiceInputSubtype != null && !password
         idleUi.setHideKeyboardIsVoiceInput(
             shouldShowVoiceInput,
             if (shouldShowVoiceInput) switchToVoiceInputCallback else hideKeyboardCallback
@@ -451,30 +419,10 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         evalIdleUiState()
     }
 
-    override fun onPreeditEmptyStateUpdate(empty: Boolean) {
-        barStateMachine.push(PreeditUpdated, PreeditEmpty to empty)
-    }
-
-    override fun onCandidateUpdate(data: CandidateListEvent.Data) {
-        barStateMachine.push(CandidatesUpdated, CandidateEmpty to data.candidates.isEmpty())
-    }
-
-    override fun onWindowAttached(window: InputWindow) {
-        when (window) {
-            is InputWindow.ExtendedInputWindow<*> -> {
-                titleUi.setTitle(window.title)
-                window.onCreateBarExtension()?.let { titleUi.addExtension(it, window.showTitle) }
-                titleUi.setReturnButtonOnClickListener {
-                    windowManager.attachWindow(KeyboardWindow)
-                }
-                barStateMachine.push(ExtendedWindowAttached)
-            }
-            else -> {}
-        }
-    }
-
-    override fun onWindowDetached(window: InputWindow) {
-        barStateMachine.push(WindowDetached)
+    fun destroy() {
+        ClipboardManager.removeOnUpdateListener(onClipboardUpdateListener)
+        clipboardSuggestion.unregisterOnChangeListener(onClipboardSuggestionUpdateListener)
+        clipboardItemTimeout.unregisterOnChangeListener(onClipboardTimeoutUpdateListener)
     }
 
     private val suggestionSize by lazy {
@@ -487,6 +435,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
     @RequiresApi(Build.VERSION_CODES.R)
     fun handleInlineSuggestions(response: InlineSuggestionsResponse): Boolean {
+        inlineSuggestionJob?.cancel()
         val suggestions = response.inlineSuggestions
         if (suggestions.isEmpty()) {
             isInlineSuggestionPresent = false
@@ -508,14 +457,14 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 scrollable.add(it)
             }
         }
-        service.lifecycleScope.launch {
-            idleUi.inlineSuggestionsBar.setPinnedView(
-                pinned?.let { inflateInlineContentView(it) }
-            )
-        }
-        service.lifecycleScope.launch {
+        inlineSuggestionJob = barScope.launch {
+            launch {
+                idleUi.inlineSuggestionsBar.setPinnedView(
+                    pinned?.let { inflateInlineContentView(it) }
+                )
+            }
             val views = scrollable.map { s ->
-                service.lifecycleScope.async {
+                async {
                     inflateInlineContentView(s)
                 }
             }.awaitAll()
@@ -539,10 +488,4 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     companion object {
         const val HEIGHT = 40
     }
-
-    fun onKeyboardLayoutSwitched(isNumber: Boolean) {
-        isKeyboardLayoutNumber = isNumber
-        evalIdleUiState()
-    }
-
 }

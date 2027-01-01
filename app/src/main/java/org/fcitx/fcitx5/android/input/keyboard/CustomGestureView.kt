@@ -24,7 +24,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
 
     enum class SwipeAxis { X, Y }
 
-    enum class GestureType { Down, Move, Up }
+    enum class GestureType { Down, Move, Up, Cancel }
 
     data class Event(
         val type: GestureType,
@@ -78,6 +78,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
     private var swipeTotalX = 0
     private var swipeTotalY = 0
     private var gestureConsumed = false
+    private var tracking = false
 
     var doubleTapEnabled = false
     private var lastClickTime = 0L
@@ -99,9 +100,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
 
     override fun setEnabled(enabled: Boolean) {
         super.setEnabled(enabled)
-        if (!enabled) {
-            isPressed = false
-        }
+        if (!enabled) cancelGestures()
     }
 
     private fun pointInView(x: Float, y: Float): Boolean {
@@ -136,7 +135,21 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
         // double tap state should be preserved on touch up
     }
 
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        cancelGestures()
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelGestures()
+        super.onDetachedFromWindow()
+    }
+
     fun cancelGestures() {
+        if (tracking) {
+            tracking = false
+            dispatchGestureEvent(GestureType.Cancel, 0f, 0f)
+        }
         isPressed = false
         resetState()
         // reset double tap state on cancel
@@ -153,6 +166,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!isEnabled) return false
+                tracking = true
                 drawableHotspotChanged(x, y)
                 isPressed = true
                 InputFeedbacks.hapticFeedback(this)
@@ -188,6 +202,8 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                 }
             }
             MotionEvent.ACTION_UP -> {
+                if (!tracking) return true
+                tracking = false
                 isPressed = false
                 InputFeedbacks.hapticFeedback(this, longPress = true, keyUp = true)
                 dispatchGestureEvent(GestureType.Up, event.x, event.y)
@@ -215,6 +231,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (!tracking) return true
                 if (!isEnabled) return false
                 drawableHotspotChanged(x, y)
                 if (!touchMovedOutside && !pointInView(x, y)) {
@@ -240,7 +257,6 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
-                dispatchGestureEvent(GestureType.Up, event.x, event.y)
                 cancelGestures()
                 return true
             }
