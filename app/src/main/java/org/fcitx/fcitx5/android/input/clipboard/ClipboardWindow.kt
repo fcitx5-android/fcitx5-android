@@ -120,10 +120,7 @@ class ClipboardWindow : InputWindow() {
             }
 
             override fun onDelete(id: Int) {
-                service.lifecycleScope.launch {
-                    ClipboardManager.delete(id)
-                    showUndoSnackbar(id)
-                }
+                deleteEntries { ClipboardManager.delete(id) }
             }
 
             override fun onPaste(entry: ClipboardEntry) {
@@ -157,10 +154,7 @@ class ClipboardWindow : InputWindow() {
 
                 override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {
                     val entry = adapter.getEntryAt(viewHolder.bindingAdapterPosition) ?: return
-                    service.lifecycleScope.launch {
-                        ClipboardManager.delete(entry.id)
-                        showUndoSnackbar(entry.id)
-                    }
+                    adapter.onDelete(entry.id)
                 }
             }).attachToRecyclerView(recyclerView)
             enableUi.enableButton.setOnClickListener {
@@ -192,10 +186,7 @@ class ClipboardWindow : InputWindow() {
             }).isEnabled = false
             menu.add(android.R.string.cancel)
             menu.item(android.R.string.ok) {
-                service.lifecycleScope.launch {
-                    val ids = ClipboardManager.deleteAll(skipPinned)
-                    showUndoSnackbar(*ids)
-                }
+                deleteEntries { ClipboardManager.deleteAll(skipPinned) }
             }
             setOnDismissListener {
                 if (it === promptMenu) promptMenu = null
@@ -206,42 +197,41 @@ class ClipboardWindow : InputWindow() {
 
     private val pendingDeleteIds = arrayListOf<Int>()
 
-    @SuppressLint("RestrictedApi")
-    private fun showUndoSnackbar(vararg id: Int) {
-        if (visibleScope == null) {
-            service.lifecycleScope.launch { ClipboardManager.realDelete() }
-            return
+    private fun deleteEntries(delete: suspend () -> IntArray) {
+        val owner = visibleScope ?: return
+        service.lifecycleScope.launch {
+            val ids = delete()
+            if (ids.isEmpty()) return@launch
+            if (owner === visibleScope) showUndoSnackbar(ids) else ClipboardManager.finalizeDelete(ids)
         }
-        id.forEach { pendingDeleteIds.add(it) }
+    }
+
+    private fun finishDeletes(snackbar: Snackbar, undo: Boolean) {
+        // A replacement snackbar inherits the pending IDs; the old callback no longer owns them.
+        if (snackbarInstance !== snackbar) return
+        snackbarInstance = null
+        val ids = pendingDeleteIds.toIntArray()
+        pendingDeleteIds.clear()
+        service.lifecycleScope.launch {
+            if (undo) ClipboardManager.undoDelete(ids) else ClipboardManager.finalizeDelete(ids)
+        }
+    }
+
+    @SuppressLint("RestrictedApi")
+    private fun showUndoSnackbar(ids: IntArray) {
+        ids.forEach { pendingDeleteIds.add(it) }
         val str = context.resources.getString(R.string.num_items_deleted, pendingDeleteIds.size)
-        snackbarInstance = Snackbar.make(snackbarCtx, ui.root, str, Snackbar.LENGTH_LONG)
+        val snackbar = Snackbar.make(snackbarCtx, ui.root, str, Snackbar.LENGTH_LONG)
+        snackbarInstance = snackbar
+        snackbar
             .setBackgroundTint(theme.popupBackgroundColor)
             .setTextColor(theme.popupTextColor)
             .setActionTextColor(theme.genericActiveBackgroundColor)
-            .setAction(R.string.undo) {
-                service.lifecycleScope.launch {
-                    ClipboardManager.undoDelete(*pendingDeleteIds.toIntArray())
-                    pendingDeleteIds.clear()
-                }
-            }
+            .setAction(R.string.undo) { finishDeletes(snackbar, undo = true) }
             .addCallback(object : Snackbar.Callback() {
                 override fun onDismissed(transientBottomBar: Snackbar, event: Int) {
-                    if (snackbarInstance === transientBottomBar) {
-                        snackbarInstance = null
-                    }
-                    when (event) {
-                        BaseCallback.DISMISS_EVENT_SWIPE,
-                        BaseCallback.DISMISS_EVENT_MANUAL,
-                        BaseCallback.DISMISS_EVENT_TIMEOUT -> {
-                            service.lifecycleScope.launch {
-                                ClipboardManager.realDelete()
-                                pendingDeleteIds.clear()
-                            }
-                        }
-                        BaseCallback.DISMISS_EVENT_ACTION,
-                        BaseCallback.DISMISS_EVENT_CONSECUTIVE -> {
-                            // user clicked "undo" or deleted more items which makes a new snackbar
-                        }
+                    if (event != BaseCallback.DISMISS_EVENT_ACTION) {
+                        finishDeletes(transientBottomBar, undo = false)
                     }
                 }
             }).apply {
@@ -291,6 +281,9 @@ class ClipboardWindow : InputWindow() {
         clipboardEnabledPref.unregisterOnChangeListener(clipboardEnabledListener)
         adapter.onDetached()
         promptMenu?.dismiss()
-        snackbarInstance?.dismiss()
+        snackbarInstance?.let {
+            finishDeletes(it, undo = false)
+            it.dismiss()
+        }
     }
 }

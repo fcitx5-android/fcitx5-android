@@ -50,15 +50,15 @@ interface ClipboardDao {
     @Query("SELECT id FROM ${ClipboardEntry.TABLE_NAME} WHERE pinned=0 AND deleted=0")
     suspend fun findUnpinnedIds(): IntArray
 
-    @Query("UPDATE ${ClipboardEntry.TABLE_NAME} SET deleted=1 WHERE id in (:ids)")
-    suspend fun markAsDeleted(vararg ids: Int)
+    @Query("UPDATE ${ClipboardEntry.TABLE_NAME} SET deleted=1 WHERE id IN (:ids) AND deleted=0")
+    suspend fun markAsDeleted(ids: IntArray): Int
 
-    @Query("UPDATE ${ClipboardEntry.TABLE_NAME} SET DELETED=1 WHERE timestamp<:timestamp AND pinned=0 AND deleted=0")
-    suspend fun markUnpinnedAsDeletedEarlierThan(timestamp: Long)
+    @Query("DELETE FROM ${ClipboardEntry.TABLE_NAME} WHERE timestamp<:timestamp AND pinned=0 AND deleted=0")
+    suspend fun deleteUnpinnedEarlierThan(timestamp: Long)
 
-    @Query("UPDATE ${ClipboardEntry.TABLE_NAME} SET deleted=0 WHERE id in (:ids) AND deleted=1")
-    suspend fun undoDelete(vararg ids: Int)
+    @Query("UPDATE ${ClipboardEntry.TABLE_NAME} SET deleted=0 WHERE id IN (:ids) AND deleted=1")
+    suspend fun undoDelete(ids: IntArray)
 
-    @Query("DELETE FROM ${ClipboardEntry.TABLE_NAME} WHERE deleted=1")
-    suspend fun realDelete()
+    @Query("DELETE FROM ${ClipboardEntry.TABLE_NAME} WHERE id IN (:ids) AND deleted=1")
+    suspend fun finalizeDelete(ids: IntArray)
 }

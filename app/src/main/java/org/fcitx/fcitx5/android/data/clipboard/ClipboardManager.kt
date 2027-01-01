@@ -9,7 +9,9 @@ import android.content.Context
 import android.os.Build
 import androidx.annotation.Keep
 import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -87,6 +89,12 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
     fun init(context: Context) {
         clbDb = Room
             .databaseBuilder(context, ClipboardDatabase::class.java, "clbdb")
+            .addCallback(object : RoomDatabase.Callback() {
+                override fun onOpen(db: SupportSQLiteDatabase) {
+                    // No undo prompt survives a process restart. Clear abandoned deletions before use.
+                    db.execSQL("DELETE FROM ${ClipboardEntry.TABLE_NAME} WHERE deleted=1")
+                }
+            })
             // allow wipe the database instead of crashing when downgrade
             .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
             .build()
@@ -115,29 +123,43 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
         clbDao.updateText(id, text)
     }
 
-    suspend fun delete(id: Int) {
-        clbDao.markAsDeleted(id)
-        updateItemCount()
-    }
-
-    suspend fun deleteAll(skipPinned: Boolean = true): IntArray {
-        val ids = if (skipPinned) {
-            clbDao.findUnpinnedIds()
-        } else {
-            clbDao.findAllIds()
-        }
-        clbDao.markAsDeleted(*ids)
+    suspend fun delete(id: Int): IntArray {
+        val ids = intArrayOf(id)
+        if (clbDao.markAsDeleted(ids) == 0) return intArrayOf()
         updateItemCount()
         return ids
     }
 
-    suspend fun undoDelete(vararg ids: Int) {
-        clbDao.undoDelete(*ids)
+    suspend fun deleteAll(skipPinned: Boolean = true): IntArray {
+        // A concurrent single-item delete must not acquire the same row for its own undo prompt.
+        val ids = clbDb.withTransaction {
+            val active = if (skipPinned) clbDao.findUnpinnedIds() else clbDao.findAllIds()
+            forEachBatch(active) { clbDao.markAsDeleted(it) }
+            active
+        }
+        updateItemCount()
+        return ids
+    }
+
+    suspend fun undoDelete(ids: IntArray) {
+        forEachBatch(ids) { clbDao.undoDelete(it) }
         updateItemCount()
     }
 
-    suspend fun realDelete() {
-        clbDao.realDelete()
+    suspend fun finalizeDelete(ids: IntArray) {
+        forEachBatch(ids) { clbDao.finalizeDelete(it) }
+    }
+
+    private inline fun forEachBatch(ids: IntArray, action: (IntArray) -> Unit) {
+        // Older Android SQLite builds allow only 999 bind parameters per statement.
+        val limit = 999
+        if (ids.size <= limit) {
+            if (ids.isNotEmpty()) action(ids)
+            return
+        }
+        for (start in ids.indices step limit) {
+            action(ids.copyOfRange(start, minOf(start + limit, ids.size)))
+        }
     }
 
     suspend fun nukeTable() {
@@ -202,7 +224,7 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
                 .sortedBy { it.id }
                 .getOrNull(unpinned.size - limit)
             // delete all unpinned before that, or delete all when limit <= 0
-            clbDao.markUnpinnedAsDeletedEarlierThan(last?.timestamp ?: System.currentTimeMillis())
+            clbDao.deleteUnpinnedEarlierThan(last?.timestamp ?: System.currentTimeMillis())
         }
     }
 
